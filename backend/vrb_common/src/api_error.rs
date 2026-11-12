@@ -99,6 +99,18 @@ impl ApiError {
         }
         result
     }
+    // # TODO Replace "validations" with the new implementation.
+    pub fn validations2(errors: &[ValidationError]) -> Vec<Self> {
+        let mut result: Vec<Self> = vec![];
+        for error in errors.into_iter() {
+            let mut app_error = ApiError::new(417, &error.message.clone());
+            for (key, val) in error.params.iter() {
+                app_error.add_param(key.clone(), &val);
+            }
+            result.push(app_error);
+        }
+        result
+    }
     /// Converting the error vector into http-response.
     pub fn to_response(errors: &[Self]) -> HttpResponse {
         let default = ApiError::new(Self::default_status(), Self::default_message());
