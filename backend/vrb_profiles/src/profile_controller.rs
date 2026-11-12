@@ -5,7 +5,7 @@ use actix_web::{HttpResponse, delete, get, http::header, put, web};
 use chrono::{DateTime, Utc};
 use log::{Level::Info, error, info, log_enabled};
 use mime::IMAGE;
-use serde_json::{self, Value, from_str, json};
+use serde_json::json;
 use utoipa;
 use vrb_authent::{
     authentication::{Authenticated, RequireAuth},
@@ -452,10 +452,6 @@ pub struct ModifyUserProfileForm {
 
 impl ModifyUserProfileForm {
     pub fn convert(modify_profile_form: ModifyUserProfileForm) -> (ModifyUserProfileDto, Option<TempFile>) {
-        let settings: Value = modify_profile_form
-            .settings
-            .map(|v| from_str(&v.into_inner()).unwrap_or_default())
-            .unwrap_or_default();
         (
             ModifyUserProfileDto {
                 nickname: modify_profile_form.nickname.map(|v| v.into_inner()),
@@ -464,7 +460,7 @@ impl ModifyUserProfileForm {
                 descript: modify_profile_form.descript.map(|v| v.into_inner()),
                 theme: modify_profile_form.theme.map(|v| v.into_inner()),
                 locale: modify_profile_form.locale.map(|v| v.into_inner()),
-                settings: if settings.is_object() { Some(settings) } else { None },
+                settings: modify_profile_form.settings.map(|v| v.into_inner()),
             },
             modify_profile_form.avatarfile,
         )
@@ -486,7 +482,7 @@ impl ModifyUserProfileForm {
 ///   descript?: String,     // optional - user description;
 ///   theme?: String,        // optional - default color theme. ('light','dark');
 ///   locale?: String,       // optional - default locale;
-///   settings?: object,     // optional - default visual interface settings;
+///   settings?: object,     // optional - default visual interface settings ('{"prop":"str"}');
 ///   avatarfile?: TempFile, // optional - attached user image file (jpeg,gif,png,bmp);
 /// }
 /// ```
