@@ -26,7 +26,7 @@ impl fmt::Display for UserRole {
 }
 
 impl TryFrom<&str> for UserRole {
-    type Error = ();
+    type Error = &'static str;
 
     fn try_from(value: &str) -> Result<Self, Self::Error> {
         let vec: Vec<UserRole> = UserRole::all_values();
@@ -36,7 +36,7 @@ impl TryFrom<&str> for UserRole {
         if let Some(index) = res {
             Ok(vec.get(index).unwrap().clone())
         } else {
-            Err(())
+            Err("Invalid UserRole value.")
         }
     }
 }
