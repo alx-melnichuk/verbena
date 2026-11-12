@@ -90,7 +90,7 @@ pub const MSG_USER_ROLE_INVALID_VALUE: &str = "user_role:invalid_value";
 pub fn validate_role(value: &str) -> Result<(), ValidationError> {
     let res_user_role = UserRole::try_from(value);
     if res_user_role.is_err() {
-        ValidationChecks::valid_value(value, &[], MSG_USER_ROLE_INVALID_VALUE)?;
+        ValidationChecks::valid_value_by_list(value, &[], MSG_USER_ROLE_INVALID_VALUE)?;
     }
     Ok(())
 }

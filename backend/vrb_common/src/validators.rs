@@ -4,7 +4,7 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use email_address;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json, to_value};
+use serde_json::{self, Value, json, to_value};
 
 pub const NM_NO_FIELDS_TO_UPDATE: &str = "noFieldsToUpdate";
 pub const NM_ONE_OPTIONAL_FIELDS_MUST_PRESENT: &str = "oneOptionalFieldMustPresent";
@@ -162,13 +162,26 @@ impl ValidationChecks {
         }
         Ok(())
     }
-    // Check for a list of valid values.
-    pub fn valid_value<'a>(value: &'a str, valid_values: &[&'a str], msg: &'a str) -> Result<(), ValidationError> {
-        let res = valid_values.iter().position(|&val| val == value);
+    // Check the value for its presence in the list of valid values.
+    pub fn valid_value_by_list<'a>(value: &'a str, list_of_valid_values: &[&'a str], msg: &'a str) -> Result<(), ValidationError> {
+        let res = list_of_valid_values.iter().position(|&val| val == value);
         if res.is_none() {
             let mut err = ValidationError::new(msg);
             let json = json!({ "actualValue": value });
+            // # Replace `` to `validValueByList`
             err.add_param(Cow::Borrowed("invalid"), &json);
+            return Err(err);
+        } else {
+            Ok(())
+        }
+    }
+    // Check the value for an invalid json format.
+    pub fn valid_json<'a>(value: &'a str, msg: &'a str) -> Result<(), ValidationError> {
+        let res: Result<Value, String> = serde_json::from_str(value).map_err(|e| e.to_string());
+        if let Some(error) = res.err() {
+            let mut err = ValidationError::new(msg);
+            let json = json!({ "error": error });
+            err.add_param(Cow::Borrowed("validJson"), &json);
             return Err(err);
         } else {
             Ok(())
@@ -413,7 +426,7 @@ mod tests {
     // ** ValidationChecks::valid_value **
     #[actix_web::test]
     async fn test_validation_checks_valid_value_valid() {
-        let result = ValidationChecks::valid_value("demo", &["demo"], "error");
+        let result = ValidationChecks::valid_value_by_list("demo", &["demo"], "error");
         assert!(result.is_ok());
         assert_eq!(result.ok().unwrap(), ());
     }
@@ -421,7 +434,7 @@ mod tests {
     async fn test_validation_checks_valid_value_invalid() {
         let value = "demo";
         let msg = "error";
-        let result = ValidationChecks::valid_value(value, &[], msg);
+        let result = ValidationChecks::valid_value_by_list(value, &[], msg);
         assert!(result.is_err());
         let err: ValidationError = result.err().unwrap();
         assert_eq!(err.message, msg);

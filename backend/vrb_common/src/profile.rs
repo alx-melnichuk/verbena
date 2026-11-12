@@ -1,5 +1,3 @@
-use serde_json::Value;
-
 use crate::validators::{ValidationChecks, ValidationError};
 
 // ** Section: "Profile.descript" **
@@ -49,14 +47,15 @@ pub fn validate_locale(value: &str) -> Result<(), ValidationError> {
 
 // ** Section: "Profile.settings" **
 
-pub const SETTINGS_MIN: u8 = 2;
+pub const SETTINGS_MIN: u8 = 10;
 pub const SETTINGS_MAX: usize = 2048; // 2KB - 2*1024
+pub const MSG_SETTINGS_INVALID: &str = "settings:valid_json";
 pub const MSG_SETTINGS_MIN_LENGTH: &str = "settings:min_length";
 pub const MSG_SETTINGS_MAX_LENGTH: &str = "settings:max_length";
 
-pub fn validate_settings(value: &Value) -> Result<(), ValidationError> {
-    let value_str = value.to_string();
-    ValidationChecks::min_length(&value_str, SETTINGS_MIN.into(), MSG_SETTINGS_MIN_LENGTH)?;
-    ValidationChecks::max_length(&value_str, SETTINGS_MAX.into(), MSG_SETTINGS_MAX_LENGTH)?;
+pub fn validate_settings(value: &str) -> Result<(), ValidationError> {
+    ValidationChecks::valid_json(value, MSG_SETTINGS_INVALID)?;
+    ValidationChecks::min_length(value, SETTINGS_MIN.into(), MSG_SETTINGS_MIN_LENGTH)?;
+    ValidationChecks::max_length(value, SETTINGS_MAX.into(), MSG_SETTINGS_MAX_LENGTH)?;
     Ok(())
 }
