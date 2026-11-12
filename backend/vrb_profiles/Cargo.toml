@@ -27,12 +27,10 @@ vrb_db = { workspace = true }
 vrb_tools = { workspace = true }
 
 [features]
-# default = ["test", "mockdata"]
+default = ["test", "mockdata"]
 test=[]
 mockdata = []
 
 [dev-dependencies]
-# To test a web form with data and a file.
-actix-multipart-test = { workspace = true }
 vrb_authent = { version = "0.5", path="../vrb_authent", features = ["mockdata"] }
 
