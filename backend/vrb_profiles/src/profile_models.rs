@@ -1,4 +1,4 @@
-use std::convert::From;
+use std::{convert::From, str::FromStr};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -253,7 +253,7 @@ pub struct ModifyUserProfileDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locale: Option<String>, // min_len=2,max_len=32 default "default"
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub settings: Option<Value>,
+    pub settings: Option<String>,
 }
 
 impl ModifyUserProfileDto {
@@ -295,7 +295,7 @@ impl Validator for ModifyUserProfileDto {
             }
         }
         if let Some(value) = &self.settings {
-            if value.to_string().len() > 0 {
+            if value.len() > 0 {
                 // If the string is empty, the DB will assign NULL.
                 errors.push(profile::validate_settings(value).err());
             }
@@ -322,10 +322,13 @@ impl Validator for ModifyUserProfileDto {
 
 impl Into<ModifyUserProfile> for ModifyUserProfileDto {
     fn into(self) -> ModifyUserProfile {
-        let role = if let Some(role1) = self.role {
-            UserRole::try_from(role1.as_str()).ok()
-        } else {
-            None
+        let role = match self.role {
+            Some(value) => UserRole::try_from(value.as_str()).ok(),
+            None => None,
+        };
+        let settings = match self.settings {
+            Some(value) => Value::from_str(&value.as_str()).ok(),
+            None => None,
         };
         ModifyUserProfile {
             nickname: self.nickname.clone(),
@@ -336,7 +339,7 @@ impl Into<ModifyUserProfile> for ModifyUserProfileDto {
             descript: self.descript.clone(),
             theme: self.theme.clone(),
             locale: self.locale.clone(),
-            settings: self.settings.clone(),
+            settings: settings,
         }
     }
 }
@@ -399,6 +402,18 @@ impl ProfileMock {
     }
     pub fn locale_max() -> String {
         (0..(profile::LOCALE_MAX + 1)).map(|_| 'a').collect()
+    }
+    pub fn settings_min() -> String {
+        let val_min: String = (0..(profile::SETTINGS_MIN - 1 - 8)).map(|_| 'a').collect();
+        Value::from_iter(vec![("a", val_min)]).to_string() // Value::Object {"a":"a"}  {"a":1}
+    }
+    pub fn settings_max() -> String {
+        let val_max: String = (0..(profile::SETTINGS_MAX + 1 - 8)).map(|_| 'a').collect();
+        Value::from_iter(vec![("a", val_max)]).to_string() // Value::Object {"a":"aa...a"}
+    }
+    pub fn settings_wrong() -> String {
+        let value = Self::settings_min();
+        value[0..(value.len() - 1)].to_string()
     }
 }
 
