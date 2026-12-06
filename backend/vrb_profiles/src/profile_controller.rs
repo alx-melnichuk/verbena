@@ -1,11 +1,20 @@
 use std::{borrow::Cow, env, fs, ops::Deref, path, time::Instant as tm};
 
-use actix_multipart::form::{MultipartForm, tempfile::TempFile, text::Text};
-use actix_web::{HttpResponse, delete, get, http::header, put, web};
+use actix_multipart::{
+    MultipartError,
+    form::{MultipartForm, MultipartFormConfig, json::Json, tempfile::TempFile, text::Text},
+};
+use actix_web::{
+    HttpRequest, HttpResponse, ResponseError, delete,
+    error::{InternalError, PayloadError},
+    get,
+    http::header,
+    put, web,
+};
 use chrono::{DateTime, Utc};
 use log::{Level::Info, error, info, log_enabled};
 use mime::IMAGE;
-use serde_json::json;
+use serde_json::{Value, json};
 use utoipa;
 use vrb_authent::{
     authentication::{Authenticated, RequireAuth},
@@ -19,7 +28,7 @@ use vrb_authent::{user_db::tests::UserDbApp, user_registr_db::tests::UserRegistr
 use vrb_common::{
     alias_path::{alias_path_profile, alias_path_stream},
     api_error::ApiError,
-    consts, err, parser,
+    consts, err,
     profile::{PROFILE_LOCALE_DEF, PROFILE_THEME_DARK, PROFILE_THEME_LIGHT_DEF},
     validators::{self, ValidationChecks, Validator, msg_validation},
 };
@@ -39,25 +48,60 @@ use crate::{
     },
 };
 
-pub fn configure() -> impl FnOnce(&mut web::ServiceConfig) {
-    |config: &mut web::ServiceConfig| {
-        config
-            // GET /api/profiles/{id}
-            .service(get_profile_by_id)
-            // GET /api/profiles_mini/{id}
-            .service(get_profile_mini_by_id)
-            // GET /api/profiles_config
-            .service(get_profile_config)
-            // GET /api/profiles_current
-            .service(get_profile_current)
-            // PUT /api/profiles
-            .service(put_profile)
-            // PUT /api/profiles_new_password
-            .service(put_profile_new_password)
-            // DELETE /api/profiles/{id}
-            .service(delete_profile)
-            // DELETE /api/profiles_current
-            .service(delete_profile_current);
+pub fn configure(config: &mut web::ServiceConfig) {
+    // Get the configuration for "Profile".
+    let config_prfl = ConfigPrfl::init_by_env();
+
+    config
+        // GET /api/profiles/{id}
+        .service(get_profile_by_id)
+        // GET /api/profiles_mini/{id}
+        .service(get_profile_mini_by_id)
+        // GET /api/profiles_config
+        .service(get_profile_config)
+        // GET /api/profiles_current
+        .service(get_profile_current)
+        // PUT /api/profiles_new_password
+        .service(put_profile_new_password)
+        // DELETE /api/profiles/{id}
+        .service(delete_profile)
+        // DELETE /api/profiles_current
+        .service(delete_profile_current);
+
+    // PUT /api/profile
+    config_put_profile(config, config_prfl);
+}
+
+pub fn config_put_profile(config: &mut web::ServiceConfig, config_prfl: ConfigPrfl) {
+    // Maximum size for avatar files.
+    let avatar_max_size: usize = config_prfl.prfl_avatar_max_size.try_into().unwrap();
+
+    let resource = web::resource("/api/profiles");
+    #[rustfmt::skip]
+    let resource = if avatar_max_size > 0 {
+        resource.app_data(MultipartFormConfig::default().total_limit(avatar_max_size).error_handler(multipart_handler_prfl_avatar))
+    } else { resource };
+    #[rustfmt::skip]
+    config.service(
+        resource.wrap(RequireAuth::allowed_roles(RequireAuth::all_roles())).route(web::put().to(put_profile)),
+    );
+}
+
+fn multipart_handler_prfl_avatar(err: MultipartError, req: &HttpRequest) -> actix_web::Error {
+    if matches!(&err, MultipartError::Payload(PayloadError::Overflow)) {
+        // Get the configuration for "Streams".
+        let config_prfl_opt = req.app_data::<web::Data<ConfigPrfl>>().map(|d| d.as_ref());
+        // Maximum size for logo files.
+        #[rustfmt::skip]
+        let avatar_max_size = if config_prfl_opt.is_some() { config_prfl_opt.unwrap().prfl_avatar_max_size } else { 0 };
+
+        let json = json!({"maxFileSize": avatar_max_size });
+        error!("{}.{}; {}", 413, err::MSG_FILE_TOO_LARGE, json.to_string());
+        let err2 = ApiError::new(413, err::MSG_FILE_TOO_LARGE) // 413
+            .add_param(Cow::Borrowed("invalidFileSize"), &json);
+        InternalError::from_response(err, ApiError::error_response(&err2)).into()
+    } else {
+        err.into()
     }
 }
 
@@ -117,7 +161,7 @@ fn convert_avatar_file(file_img_path: &str, config_prfl: config_prfl::ConfigPrfl
         if !path_file.eq(&file_img_path) {
             if let Err(err) = std::fs::remove_file(file_img_path) {
                 error!("{} remove_file({}): error: {:?}", name, file_img_path, err);
-            }    
+            }
         }
         Ok(Some(path_file))
     } else {
@@ -133,7 +177,7 @@ fn convert_avatar_file(file_img_path: &str, config_prfl: config_prfl::ConfigPrfl
 ///
 /// One could call with following curl.
 /// ```text
-/// curl -i -X GET http://localhost:8080/api/profiles/1
+/// curl -i -X GET http://127.0.0.1:8080/api/profiles/1
 /// ```
 ///
 /// Return the found specified user (`UserProfileDto`) with status 200 or 204 (no content) if the user is not found.
@@ -160,9 +204,8 @@ fn convert_avatar_file(file_img_path: &str, config_prfl: config_prfl::ConfigPrfl
             example = json!(ApiError::new(401, err::MSG_MISSING_TOKEN))),
         (status = 403, description = "Access denied: insufficient user rights.", body = ApiError,
             example = json!(ApiError::new(403, err::MSG_ACCESS_DENIED))),
-        (status = 416, description = "Error parsing input parameter. `curl -i -X GET http://localhost:8080/api/users/2a`",
-            body = ApiError, example = json!(ApiError::create(416, err::MSG_PARSING_TYPE_NOT_SUPPORTED
-                , "`id` - invalid digit found in string (2a)"))),
+        (status = 404, description = "Error parsing input parameter. `curl -i -X GET http://127.0.0.1:8080/api/profiles/2a`",
+            body = ApiError, example = json!(ApiError::new(404, "can not parse \"2a\" to a u32"))),
         (status = 507, description = "Database error.", body = ApiError,
             example = json!(ApiError::create(507, err::MSG_DATABASE, "Error while querying the database."))),
     ),
@@ -170,22 +213,15 @@ fn convert_avatar_file(file_img_path: &str, config_prfl: config_prfl::ConfigPrfl
     security(("bearer_auth" = [])),
 )]
 // GET /api/profiles/{id}
-#[rustfmt::skip]
-#[get("/api/profiles/{id}", wrap = "RequireAuth::allowed_roles(RequireAuth::admin_role())" )]
+#[get("/api/profiles/{id}", wrap = "RequireAuth::allowed_roles(RequireAuth::admin_role())")]
 pub async fn get_profile_by_id(
     user_db: web::Data<UserDbApp>,
     profile_db: web::Data<ProfileDbApp>,
-    request: actix_web::HttpRequest,
+    user_id: web::Path<u32>,
 ) -> actix_web::Result<HttpResponse, ApiError> {
     let timer = if log_enabled!(Info) { Some(tm::now()) } else { None };
-
-    let id_str = request.match_info().query("id").to_string();
-    #[rustfmt::skip]
-    let user_id = parser::parse_i32(&id_str).map_err(|e| {
-        let msg = &format!("`{}` - {}", "id", &e);
-        error!("{}.{}; {}", 416, err::MSG_PARSING_TYPE_NOT_SUPPORTED, &msg);
-        ApiError::create(416, err::MSG_PARSING_TYPE_NOT_SUPPORTED, &msg) // 416
-    })?;
+    // Get data from request.
+    let user_id: i32 = user_id.into_inner().try_into().unwrap();
 
     // Find user by id.
     let opt_user = user_db.get_user_by_id(user_id, false).await.map_err(|e| {
@@ -224,12 +260,12 @@ pub async fn get_profile_by_id(
 // ** Section: get_profile_mini_by_id **
 
 /// get_profile_mini_by_id
-/// 
+///
 /// Get mini profile data of a user by user ID.
-/// 
+///
 /// One could call with following curl.
 /// ```text
-/// curl -i -X GET http://localhost:8080/api/profiles_mini/1
+/// curl -i -X GET http://127.0.0.1:8080/api/profiles_mini/1
 /// ```
 ///
 /// Return the found specified user (`UserProfileMiniDto`) with status 200 or 204 (no content) if the user is not found.
@@ -251,30 +287,22 @@ pub async fn get_profile_by_id(
             )))),
         ),
         (status = 204, description = "The user with the specified ID was not found."),
-        (status = 416, description = "Error parsing input parameter. `curl -i -X GET http://localhost:8080/api/users/2a`",
-            body = ApiError, example = json!(ApiError::create(416, err::MSG_PARSING_TYPE_NOT_SUPPORTED
-                , "`id` - invalid digit found in string (2a)"))),
+        (status = 404, description = "Error parsing input parameter. `curl -i -X GET http://127.0.0.1:8080/api/profiles_mini/2a`",
+            body = ApiError, example = json!(ApiError::new(404, "can not parse \"2a\" to a u32"))),
         (status = 507, description = "Database error.", body = ApiError,
             example = json!(ApiError::create(507, err::MSG_DATABASE, "Error while querying the database."))),
     ),
     params(("id", description = "Unique user ID.")),
 )]
 // GET /api/profiles_mini/{id}
-#[rustfmt::skip]
-#[get("/api/profiles_mini/{id}" )]
+#[get("/api/profiles_mini/{id}")]
 pub async fn get_profile_mini_by_id(
     profile_db: web::Data<ProfileDbApp>,
-    request: actix_web::HttpRequest,
+    user_id: web::Path<u32>,
 ) -> actix_web::Result<HttpResponse, ApiError> {
     let timer = if log_enabled!(Info) { Some(tm::now()) } else { None };
-
-    let id_str = request.match_info().query("id").to_string();
-    #[rustfmt::skip]
-    let user_id = parser::parse_i32(&id_str).map_err(|e| {
-        let msg = &format!("`{}` - {}", "id", &e);
-        error!("{}.{}; {}", 416, err::MSG_PARSING_TYPE_NOT_SUPPORTED, &msg);
-        ApiError::create(416, err::MSG_PARSING_TYPE_NOT_SUPPORTED, &msg) // 416
-    })?;
+    // Get data from request.
+    let user_id: i32 = user_id.into_inner().try_into().unwrap();
 
     // Find profile by user id.
     let opt_user_profile = profile_db.get_user_profile_by_id(user_id).await.map_err(|e| {
@@ -301,7 +329,7 @@ pub async fn get_profile_mini_by_id(
 ///
 /// One could call with following curl.
 /// ```text
-/// curl -i -X GET http://localhost:8080/api/profiles_config
+/// curl -i -X GET http://127.0.0.1:8080/api/profiles_config
 /// ```
 ///
 /// Returns the configuration settings for the user's profile image (`ProfileConfigDto`) with status 200.
@@ -334,8 +362,6 @@ pub async fn get_profile_mini_by_id(
         ),
         (status = 401, description = "An authorization token is required.", body = ApiError,
             example = json!(ApiError::new(401, err::MSG_MISSING_TOKEN))),
-        (status = 403, description = "Access denied: insufficient user rights.", body = ApiError,
-            example = json!(ApiError::new(403, err::MSG_ACCESS_DENIED))),
     ),
     security(("bearer_auth" = []))
 )]
@@ -370,7 +396,7 @@ pub async fn get_profile_config(config_prfl: web::Data<ConfigPrfl>) -> actix_web
 ///
 /// One could call with following curl.
 /// ```text
-/// curl -i -X GET http://localhost:8080/api/profiles_current
+/// curl -i -X GET http://127.0.0.1:8080/api/profiles_current
 /// ```
 ///
 /// Return the current user's profile (`UserProfileDto`) with status 200.
@@ -396,15 +422,12 @@ pub async fn get_profile_config(config_prfl: web::Data<ConfigPrfl>) -> actix_web
         ),
         (status = 401, description = "An authorization token is required.", body = ApiError,
             example = json!(ApiError::new(401, err::MSG_MISSING_TOKEN))),
-        (status = 403, description = "Access denied: insufficient user rights.", body = ApiError,
-            example = json!(ApiError::new(403, err::MSG_ACCESS_DENIED))),
         (status = 507, description = "Database error.", body = ApiError,
             example = json!(ApiError::create(507, err::MSG_DATABASE, "Error while querying the database."))),
     ),
     security(("bearer_auth" = []))
 )]
 // GET /api/profiles_current
-#[rustfmt::skip]
 #[get("/api/profiles_current", wrap = "RequireAuth::allowed_roles(RequireAuth::all_roles())")]
 pub async fn get_profile_current(
     authenticated: Authenticated,
@@ -417,9 +440,9 @@ pub async fn get_profile_current(
 
     // Find profile by user id.
     let opt_profile = profile_db.get_profile_by_id(user_id).await.map_err(|e| {
-            error!("{}.{}; {}", 507, err::MSG_DATABASE, &e);
-            ApiError::create(507, err::MSG_DATABASE, &e) // 507
-        })?;
+        error!("{}.{}; {}", 507, err::MSG_DATABASE, &e);
+        ApiError::create(507, err::MSG_DATABASE, &e) // 507
+    })?;
 
     let user_profile = UserProfile::from(user.clone());
     let mut user_profile_dto = UserProfileDto::from(user_profile);
@@ -432,39 +455,34 @@ pub async fn get_profile_current(
     }
 
     let mut response = HttpResponse::Ok().json(user_profile_dto); // 200
-    response.head_mut().headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
+    response
+        .head_mut()
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
     Ok(response)
 }
 
 // ** Section: put_profiles **
 
-#[derive(Debug, MultipartForm)]
+#[derive(Debug, MultipartForm, utoipa::ToSchema)]
 pub struct ModifyUserProfileForm {
+    #[schema(value_type = Option<String>)]
     pub nickname: Option<Text<String>>,
+    #[schema(value_type = Option<String>)]
     pub email: Option<Text<String>>,
-    pub role: Option<Text<String>>,
+    #[schema(value_type = Option<UserRole>)]
+    pub role: Option<Text<UserRole>>,
+    #[schema(value_type = Option<String>)]
     pub descript: Option<Text<String>>,
+    #[schema(value_type = Option<String>)]
     pub theme: Option<Text<String>>,
+    #[schema(value_type = Option<String>)]
     pub locale: Option<Text<String>>,
-    pub settings: Option<Text<String>>,
+    #[multipart(limit = "1KB")]
+    #[schema(value_type = Option<Object>)]
+    pub settings: Option<Json<Value>>,
+    #[schema(value_type = Option<String>, format = Binary, content_media_type = "application/octet-stream")]
     pub avatarfile: Option<TempFile>,
-}
-
-impl ModifyUserProfileForm {
-    pub fn convert(modify_profile_form: ModifyUserProfileForm) -> (ModifyUserProfileDto, Option<TempFile>) {
-        (
-            ModifyUserProfileDto {
-                nickname: modify_profile_form.nickname.map(|v| v.into_inner()),
-                email: modify_profile_form.email.map(|v| v.into_inner()),
-                role: modify_profile_form.role.map(|v| v.into_inner()),
-                descript: modify_profile_form.descript.map(|v| v.into_inner()),
-                theme: modify_profile_form.theme.map(|v| v.into_inner()),
-                locale: modify_profile_form.locale.map(|v| v.into_inner()),
-                settings: modify_profile_form.settings.map(|v| v.into_inner()),
-            },
-            modify_profile_form.avatarfile,
-        )
-    }
 }
 
 /// put_profiles
@@ -481,29 +499,61 @@ impl ModifyUserProfileForm {
 ///   role?: String,         // optional - user role;
 ///   descript?: String,     // optional - user description;
 ///   theme?: String,        // optional - default color theme. ('light','dark');
-///   locale?: String,       // optional - default locale;
-///   settings?: object,     // optional - default visual interface settings ('{"prop":"str"}');
+///   locale?: String,       // optional - default locale ('en-US', 'de-DE', 'uk-UA');
+///   settings?: JSON,       // optional - default visual interface settings ('{"prop":"str"}');
 ///   avatarfile?: TempFile, // optional - attached user image file (jpeg,gif,png,bmp);
 /// }
 /// ```
-///
+/// The "settings" field is a serialized object.
+/// ```text
+/// const settings = {
+///   "buttonAppearance":"",
+///   "buttonBorder":true,"buttonShape":"0.6rem / 1.5rem",
+///   "formFieldAppearance":"outline",
+///   "formFieldShape":"0.5rem"
+/// };
+/// const formData: FormData = new FormData();
+/// formData.set("settings", new Blob([JSON.stringify(settings)], { type: "application/json" }));
+/// To reset the "settings" value, you need to pass an empty object.
+/// ```
 /// One could call with following curl.
 /// ```text
-/// curl -i -X PUT http://localhost:8080/api/profiles -F "descript=Descript"
+/// curl -i -X PUT http://127.0.0.1:8080/api/profiles -F "nickname=user200" -F "email=user200@gmail.ua" \
+///   -F "descript=Descript"
 /// ```
 /// Could be called with all fields with the next curl.
 /// ```text
-/// curl -i -X PUT http://localhost:8080/api/profiles -F "nickname=user2000" -F "email=user2000@gmail.ua" \
-///   -F "role=user" -F "descript=Descript"  -F "theme=dark"
+/// curl -i -X PUT http://127.0.0.1:8080/api/profiles -F "nickname=user300" -F "email=user300@gmail.ua" \
+///   -F "role=user" -F "descript=Descript" -F "theme=dark" -F "locale=en-US"
 /// ```
+/// Could be called with all fields with the next curl.
+/// ```text
+/// curl -i -X PUT http://127.0.0.1:8080/api/profiles \
+///   -F 'settings={"buttonAppearance":"","buttonBorder":true,"buttonShape":"0.6rem / 1.5rem", \
+///   "formFieldAppearance":"outline","formFieldShape":"0.5rem"};type=application/json'
+/// ```
+/// Passing an empty object to reset the "settings" value.
+/// ```text
+/// curl -i -X PUT http://127.0.0.1:8080/api/profiles \
+///   -F 'settings={};type=application/json'
+/// ```
+///
 /// Additionally, you can specify the name of the image file.
 /// ```text
-/// curl -i -X PUT http://localhost:8080/api/profiles -F "descript=descript2" -F "avatarfile=@image.jpg"
+/// curl -i -X PUT http://127.0.0.1:8080/api/profiles -F "descript=descript2" -F "avatarfile=@image.jpg"
 /// ```
-///  
+///
 /// Return the profile with updated data (`UserProfileDto`) with status 200 or 204 (no content) if the profile is not found.
 ///
 #[utoipa::path(
+    put,
+    path = "/api/profiles",
+    request_body(
+        content = ModifyUserProfileForm,
+        content_type = "multipart/form-data",
+        description = "Update profile data.",
+        encoding(( "settings" = (content_type = "application/json" )))
+    ),
     responses(
         (status = 200, description = "Update the current user profile with new data.", body = UserProfileDto,
         examples(
@@ -514,28 +564,28 @@ impl ModifyUserProfileForm {
             ))),
             ("without_avatar" = (summary = "without avatar", description = "User profile without avatar.",
                 value = json!(UserProfileDto::from(
-                UserProfile::new(2, "James_Miller", "James_Miller@gmail.us", UserRole::User, None, None, Some(PROFILE_THEME_DARK), 
+                UserProfile::new(2, "James_Miller", "James_Miller@gmail.us", UserRole::User, None, None, Some(PROFILE_THEME_DARK),
                     Some(PROFILE_LOCALE_DEF), Some(json!({"param2": 2}))))
-            )))),    
+            )))),
         ),
         (status = 204, description = "The current user's profile was not found."),
         (status = 409, description = "Error: nickname (email) is already in use.", body = ApiError, examples(
             ("Nickname" = (summary = "Nickname already used",
                 description = "The nickname value has already been used.",
                 value = json!(ApiError::new(409, err::MSG_NICKNAME_ALREADY_USE)))),
-            ("Email" = (summary = "Email already used", 
+            ("Email" = (summary = "Email already used",
                 description = "The email value has already been used.",
                 value = json!(ApiError::new(409, err::MSG_EMAIL_ALREADY_USE))))
         )),
-        (status = 413, description = "Invalid image file size. `curl -i -X PUT http://localhost:8080/api/profiles
+        (status = 413, description = "The file is too large. `curl -i -X PUT http://127.0.0.1:8080/api/profiles
             -F 'avatarfile=@image.jpg'`", body = ApiError,
-            example = json!(ApiError::new(413, err::MSG_INVALID_FILE_SIZE).add_param(Cow::Borrowed("invalidFileSize"),
-                &json!({ "actualFileSize": 186, "maxFileSize": 160 })))),
-        (status = 415, description = "Uploading a file with an invalid type `svg`. `curl -i -X PUT http://localhost:8080/api/profiles
+            example = json!(ApiError::new(413, err::MSG_FILE_TOO_LARGE).add_param(Cow::Borrowed("invalidFileSize"),
+                &json!({ "maxFileSize": 160 })))),
+        (status = 415, description = "Uploading a file with an invalid type `svg`. `curl -i -X PUT http://127.0.0.1:8080/api/profiles
             -F 'avatarfile=@image.svg'`", body = ApiError,
             example = json!(ApiError::new(415, err::MSG_INVALID_FILE_TYPE).add_param(Cow::Borrowed("invalidFileType"),
                 &json!({ "actualFileType": "image/svg+xml", "validFileType": "image/jpeg,image/png" })))),
-        (status = 417, description = "Validation error. `curl -X PUT http://localhost:8080/api/profiles
+        (status = 417, description = "Validation error. `curl -X PUT http://127.0.0.1:8080/api/profiles
             -F 'descript=Description' -F 'theme=light' -F 'avatarfile=@image.png'`", body = [ApiError],
             example = json!(ApiError::validations(
                 (ModifyUserProfileDto { nickname: None, email: None, role: None, descript: Some("d".to_string()),
@@ -543,7 +593,7 @@ impl ModifyUserProfileForm {
             ) )),
         (status = 500, description = "Error loading file.", body = ApiError, example = json!(
             ApiError::create(500, err::MSG_ERROR_UPLOAD_FILE, "/tmp/demo.jpg - File not found."))),
-        (status = 507, description = "Database error.", body = ApiError, 
+        (status = 507, description = "Database error.", body = ApiError,
             example = json!(ApiError::create(507, err::MSG_DATABASE, "Error while querying the database."))),
         (status = 510, description = "Error while converting file.", body = ApiError,
             example = json!(ApiError::create(510, err::MSG_ERROR_CONVERT_FILE, "Invalid source file image type \"svg\""))),
@@ -551,8 +601,6 @@ impl ModifyUserProfileForm {
     security(("bearer_auth" = [])),
 )]
 // PUT /api/profiles
-#[rustfmt::skip]
-#[put("/api/profiles", wrap = "RequireAuth::allowed_roles(RequireAuth::all_roles())")]
 pub async fn put_profile(
     authenticated: Authenticated,
     config_prfl: web::Data<ConfigPrfl>,
@@ -568,24 +616,35 @@ pub async fn put_profile(
     let curr_user_id = user.id;
 
     // Get data from MultipartForm.
-    let (modify_user_profile_dto, avatar_file) = ModifyUserProfileForm::convert(modify_user_profile_form);
-    
+    let modify_user_profile_dto = ModifyUserProfileDto {
+        nickname: modify_user_profile_form.nickname.map(|v| v.into_inner()),
+        email: modify_user_profile_form.email.map(|v| v.into_inner()),
+        role: modify_user_profile_form.role.map(|v| v.into_inner()),
+        descript: modify_user_profile_form.descript.map(|v| v.into_inner()),
+        theme: modify_user_profile_form.theme.map(|v| v.into_inner()),
+        locale: modify_user_profile_form.locale.map(|v| v.into_inner()),
+        settings: modify_user_profile_form.settings.map(|v| v.into_inner()),
+    };
+    let avatar_file = modify_user_profile_form.avatarfile;
     // If there is not a single field in the MultipartForm, it gives an error 400 "Multipart stream is incomplete".
 
     // Checking the validity of the data model.
     let validation_res = modify_user_profile_dto.validate();
-    
+
     if let Err(validation_errors) = validation_res {
         let mut is_no_fields_to_update = false;
-        let errors = validation_errors.iter().map(|err| {
-            if !is_no_fields_to_update && err.params.contains_key(validators::NM_NO_FIELDS_TO_UPDATE) {
-                is_no_fields_to_update = true;
-                let valid_names = [ModifyUserProfileDto::valid_names(), vec!["avatarfile"]].concat().join(",");
-                ValidationChecks::no_fields_to_update(&[false], &valid_names, err::MSG_NO_FIELDS_TO_UPDATE).err().unwrap()
-            } else {
-                err.clone()
-            }
-        }).collect();
+        #[rustfmt::skip]
+        let errors = validation_errors.iter()
+            .map(|err| {
+                if !is_no_fields_to_update && err.params.contains_key(validators::NM_NO_FIELDS_TO_UPDATE) {
+                    is_no_fields_to_update = true;
+                    let valid_names = [ModifyUserProfileDto::valid_names(), vec!["avatarfile"]].concat().join(",");
+                    ValidationChecks::no_fields_to_update(&[false], &valid_names, err::MSG_NO_FIELDS_TO_UPDATE).err().unwrap()
+                } else {
+                    err.clone()
+                }
+            })
+            .collect();
         if !is_no_fields_to_update || avatar_file.is_none() {
             error!("{}.{}", 417, msg_validation(&errors));
             return Ok(ApiError::to_response(&ApiError::validations(errors))); // 417
@@ -606,7 +665,7 @@ pub async fn put_profile(
             .await
             .map_err(|e| {
                 error!("{}.{}; {}", 507, err::MSG_DATABASE, &e);
-                ApiError::create(507, err::MSG_DATABASE, &e) // 507  
+                ApiError::create(507, err::MSG_DATABASE, &e) // 507
             })?;
 
         // If such an entry exists in the "users" table, then exit.
@@ -620,7 +679,7 @@ pub async fn put_profile(
                 .await
                 .map_err(|e| {
                     error!("{}.{}; {}", 507, err::MSG_DATABASE, &e);
-                    ApiError::create(507, err::MSG_DATABASE, &e) // 507  
+                    ApiError::create(507, err::MSG_DATABASE, &e) // 507
                 })?;
             // If such an entry exists in the "user_registrs" table, then exit.
             if let Some(user_registr) = opt_user_registr {
@@ -648,16 +707,6 @@ pub async fn put_profile(
             break;
         }
 
-        // Check file size for maximum value.
-        let avatar_max_size = usize::try_from(config_prfl.prfl_avatar_max_size).unwrap();
-        if avatar_max_size > 0 && temp_file.size > avatar_max_size {
-            let json = json!({ "actualFileSize": temp_file.size, "maxFileSize": avatar_max_size });
-            #[rustfmt::skip]
-            error!("{}.{}; {}", 413, err::MSG_INVALID_FILE_SIZE, json.to_string());
-            return Err(ApiError::new(413, err::MSG_INVALID_FILE_SIZE) // 413
-                .add_param(Cow::Borrowed("invalidFileSize"), &json));
-        }
-        
         // Checking the mime type file for valid mime types.
         #[rustfmt::skip]
         let file_mime_type = match temp_file.content_type { Some(v) => v.to_string(), None => "".to_string() };
@@ -676,26 +725,25 @@ pub async fn put_profile(
         // Add 'file path' + 'file name'.'file extension'.
         let path: path::PathBuf = [&config_prfl.prfl_avatar_files_dir, &name].iter().collect();
         let full_path_file = path.to_str().unwrap().to_string();
-        // Persist the temporary file at the target path.
-        // Note: if a file exists at the target path, persist will atomically replace it.
-        let res_upload = temp_file.file.persist(&full_path_file);
-        if let Err(err) = res_upload {
+        // Copy the uploaded file to the directory specified in the configuration.
+        // Note: if a file exists at the target path, fs::copy() will atomically replace it.
+        #[rustfmt::skip]
+        fs::copy(temp_file.file.path(), &full_path_file).map_err(|err| {
             let msg = format!("{} - {}", &full_path_file, err.to_string());
             error!("{}.{}; {}", 500, err::MSG_ERROR_UPLOAD_FILE, &msg);
-            return Err(ApiError::create(500, err::MSG_ERROR_UPLOAD_FILE, &msg)); // 500
-        }
+            ApiError::create(500, err::MSG_ERROR_UPLOAD_FILE, &msg) // 500
+        })?;
         path_new_avatar_file = full_path_file;
-        
+
         // Convert the file to another mime type.
-        let res_convert_img_file = convert_avatar_file(&path_new_avatar_file, config_prfl.clone(), "put_profile()")
-        .map_err(|e| {
+        let res_convert_img_file = convert_avatar_file(&path_new_avatar_file, config_prfl.clone(), "put_profile()").map_err(|e| {
             error!("{}.{}; {}", 510, err::MSG_ERROR_CONVERT_FILE, &e);
             ApiError::create(510, err::MSG_ERROR_CONVERT_FILE, &e) // 510
         })?;
         if let Some(new_path_file) = res_convert_img_file {
             path_new_avatar_file = new_path_file;
         }
-    
+
         break;
     }
 
@@ -715,27 +763,23 @@ pub async fn put_profile(
 
     if modify_user_profile.avatar.is_some() {
         // Get the current value of the 'avatar' field.
-        let opt_curr_profile = profile_db.get_profile_by_id(curr_user_id)
-        .await
-        .map_err(|e| {
+        let opt_curr_profile = profile_db.get_profile_by_id(curr_user_id).await.map_err(|e| {
             error!("{}.{}; {}", 507, err::MSG_DATABASE, &e);
             ApiError::create(507, err::MSG_DATABASE, &e) // 507
         })?;
-    
+
         if let Some(curr_profile) = opt_curr_profile {
             path_old_avatar_file = curr_profile.avatar.unwrap_or("".to_string());
         }
     }
 
     // Modify an entity (profile).
-    let res_user_profile = profile_db.modify_user_profile(curr_user_id, modify_user_profile).await
-    .map_err(|e| {
+    let res_user_profile = profile_db.modify_user_profile(curr_user_id, modify_user_profile).await.map_err(|e| {
         error!("{}.{}; {}", 507, err::MSG_DATABASE, &e);
         ApiError::create(507, err::MSG_DATABASE, &e) // 507
     });
 
-    let opt_user_profile = res_user_profile
-    .map_err(|err| {
+    let opt_user_profile = res_user_profile.map_err(|err| {
         if path_new_avatar_file.len() > 0 {
             if let Err(err) = fs::remove_file(&path_new_avatar_file) {
                 error!("put_profile() remove_file({}): error: {:?}", &path_new_avatar_file, err);
@@ -754,7 +798,7 @@ pub async fn put_profile(
                 error!("put_profile() remove_file({}): error: {:?}", &full_path_file_img, err);
             }
         }
-    }else {
+    } else {
         if path_new_avatar_file.len() > 0 {
             if let Err(err) = fs::remove_file(&path_new_avatar_file) {
                 error!("put_profile() remove_file({}): error: {:?}", &path_new_avatar_file, err);
@@ -779,9 +823,20 @@ pub async fn put_profile(
 ///
 /// Update the password of the current user (`UserProfileDto`).
 ///
+/// Request structure:
+/// ```text
+/// {
+///   password: String,      // required
+///   new_password: String,  // required
+/// }
+/// ```
+/// Where:
+/// "password" - current password value;
+/// "new_password" - value of the new password;
+///
 /// One could call with following curl.
 /// ```text
-/// curl -i -X PUT http://localhost:8080/api/profiles_new_password  \
+/// curl -i -X PUT http://127.0.0.1:8080/api/profiles_new_password  \
 /// -d {"password": "Pass_123", "new_password": "Pass#3*0"} \
 /// -H 'Content-Type: application/json'
 /// ```
@@ -789,6 +844,10 @@ pub async fn put_profile(
 /// Return the current user (`UserProfileDto`) with status 200 or 204 (no content) if the user is not found.
 ///
 #[utoipa::path(
+    request_body(
+        content = NewPasswordUserProfileDto,
+        description = "Update the password of the current user.",
+    ),
     responses(
         (status = 200, description = "Data about the current user.", body = UserProfileDto,
             examples(
@@ -804,26 +863,23 @@ pub async fn put_profile(
             )))),
         ),
         (status = 204, description = "The current user was not found."),
-        (status = 401, description = "The nickname or password is incorrect or the token is missing.", body = ApiError, 
+        (status = 401, description = "The nickname or password is incorrect or the token is missing.", body = ApiError,
             example = json!(ApiError::new(401, err::MSG_PASSWORD_INCORRECT))),
-        (status = 403, description = "Access denied: insufficient user rights.", body = ApiError,
-            example = json!(ApiError::new(403, err::MSG_ACCESS_DENIED))),
         (status = 409, description = "Error when comparing password hashes.", body = ApiError,
             example = json!(ApiError::create(409, err::MSG_INVALID_HASH, "Parameter is empty."))),
         (status = 417, body = [ApiError],
-            description = "Validation error. `curl -i -X PUT http://localhost:8080/api/profiles_new_password \
+            description = "Validation error. `curl -i -X PUT http://127.0.0.1:8080/api/profiles_new_password \
             -d '{\"password\": \"pas\", \"new_password\": \"word\"}'`",
             example = json!(ApiError::validations(
                 (NewPasswordUserProfileDto {password: "pas".to_string(), new_password: "word".to_string()}).validate().err().unwrap()) )),
-        (status = 500, description = "Error while calculating the password hash.", body = ApiError, 
+        (status = 500, description = "Error while calculating the password hash.", body = ApiError,
             example = json!(ApiError::create(500, err::MSG_ERROR_HASHING_PASSWORD, "Parameter is empty."))),
-        (status = 507, description = "Database error.", body = ApiError, 
+        (status = 507, description = "Database error.", body = ApiError,
             example = json!(ApiError::create(507, err::MSG_DATABASE, "Error while querying the database."))),
     ),
     security(("bearer_auth" = []))
 )]
 // PUT /api/profiles_new_password
-#[rustfmt::skip]
 #[put("/api/profiles_new_password", wrap = "RequireAuth::allowed_roles(RequireAuth::all_roles())")]
 pub async fn put_profile_new_password(
     authenticated: Authenticated,
@@ -845,18 +901,18 @@ pub async fn put_profile_new_password(
 
     let new_password_user_profile: NewPasswordUserProfileDto = json_body.into_inner();
     let new_password = new_password_user_profile.new_password.clone();
+
     // Get a hash of the new password.
     let new_password_hashed = hash_tools::encode_hash(&new_password).map_err(|e| {
-        #[rustfmt::skip]
         error!("{}.{}; {}", 500, err::MSG_ERROR_HASHING_PASSWORD, &e.to_string());
         ApiError::create(500, err::MSG_ERROR_HASHING_PASSWORD, &e.to_string()) // 500
     })?;
-    
+
     // Find user by id.
     let opt_user_pwd = user_db.get_user_by_id(user_id, true).await.map_err(|e| {
-            error!("{}.{}; {}", 507, err::MSG_DATABASE, &e);
-            ApiError::create(507, err::MSG_DATABASE, &e) // 507
-        })?;
+        error!("{}.{}; {}", 507, err::MSG_DATABASE, &e);
+        ApiError::create(507, err::MSG_DATABASE, &e) // 507
+    })?;
 
     let user_pwd = opt_user_pwd.ok_or_else(|| {
         error!("{}.{}", 401, err::MSG_WRONG_NICKNAME_EMAIL);
@@ -864,14 +920,16 @@ pub async fn put_profile_new_password(
     })?;
 
     // Get the value of the old password.
-    let old_password = new_password_user_profile.password.clone();
+    let curr_password = new_password_user_profile.password.clone();
     // Get a hash of the old password.
-    let user_hashed_old_password = user_pwd.password.to_string();
+    let curr_password_hashed = user_pwd.password.to_string();
+
     // Check whether the hash for the specified password value matches the old password hash.
-    let password_matches = hash_tools::compare_hash(&old_password, &user_hashed_old_password).map_err(|e| {
+    let password_matches = hash_tools::compare_hash(&curr_password, &curr_password_hashed).map_err(|e| {
         error!("{}.{}; {}", 409, err::MSG_INVALID_HASH, &e);
         ApiError::create(409, err::MSG_INVALID_HASH, &e) // 409
     })?;
+
     // If the hash for the specified password does not match the old password hash, then return an error.
     if !password_matches {
         error!("{}.{}", 401, err::MSG_PASSWORD_INCORRECT);
@@ -881,13 +939,19 @@ pub async fn put_profile_new_password(
     // Set a new user password.
 
     // Create a model to update the "password" field in the user profile.
-    let modify_user_profile = ModifyUserProfile{
-        nickname: None, email: None, password: Some(new_password_hashed), role: None, avatar: None, descript: None, theme: None,
-        locale: None, settings: None
+    let modify_user_profile = ModifyUserProfile {
+        nickname: None,
+        email: None,
+        password: Some(new_password_hashed),
+        role: None,
+        avatar: None,
+        descript: None,
+        theme: None,
+        locale: None,
+        settings: None,
     };
     // Update the password hash for the user profile.
-    let opt_user_profile = profile_db.modify_user_profile(user_id, modify_user_profile).await
-    .map_err(|e| {
+    let opt_user_profile = profile_db.modify_user_profile(user_id, modify_user_profile).await.map_err(|e| {
         error!("{}.{}; {}", 507, err::MSG_DATABASE, &e);
         ApiError::create(507, err::MSG_DATABASE, &e) // 507
     })?;
@@ -913,7 +977,7 @@ pub async fn put_profile_new_password(
 ///
 /// One could call with following curl.
 /// ```text
-/// curl -i -X DELETE http://localhost:8080/api/profiles/1
+/// curl -i -X DELETE http://127.0.0.1:8080/api/profiles/1
 /// ```
 ///
 /// Return the deleted user's profile (`UserProfileDto`) with status 200 or 204 (no content) if the user's profile is not found.
@@ -930,7 +994,7 @@ pub async fn put_profile_new_password(
             ))),
             ("without_avatar" = (summary = "without avatar", description = "User profile without avatar.",
                 value = json!(UserProfileDto::from(
-                UserProfile::new(2, "James_Miller", "James_Miller@gmail.us", UserRole::User, None, None, Some(PROFILE_THEME_DARK), 
+                UserProfile::new(2, "James_Miller", "James_Miller@gmail.us", UserRole::User, None, None, Some(PROFILE_THEME_DARK),
                     Some(PROFILE_LOCALE_DEF), None))
             )))),
         ),
@@ -939,46 +1003,36 @@ pub async fn put_profile_new_password(
             example = json!(ApiError::new(401, err::MSG_MISSING_TOKEN))),
         (status = 403, description = "Access denied: insufficient user rights.", body = ApiError,
             example = json!(ApiError::new(403, err::MSG_ACCESS_DENIED))),
-        (status = 416, description = "Error parsing input parameter. `curl -i -X DELETE http://localhost:8080/api/users/2a`",
-            body = ApiError, example = json!(ApiError::create(416, err::MSG_PARSING_TYPE_NOT_SUPPORTED
-                , "`id` - invalid digit found in string (2a)"))),
-        (status = 507, description = "Database error.", body = ApiError, 
+        (status = 404, description = "Error parsing input parameter. `curl -i -X DELETE http://127.0.0.1:8080/api/profiles/2a`",
+            body = ApiError, example = json!(ApiError::new(404, "can not parse \"2a\" to a u32"))),
+        (status = 507, description = "Database error.", body = ApiError,
             example = json!(ApiError::create(507, err::MSG_DATABASE, "Error while querying the database."))),
     ),
     params(("id", description = "Unique user ID.")),
     security(("bearer_auth" = [])),
 )]
 // DELETE /api/profiles/{id}
-#[rustfmt::skip]
 #[delete("/api/profiles/{id}", wrap = "RequireAuth::allowed_roles(RequireAuth::admin_role())")]
 pub async fn delete_profile(
     config_prfl: web::Data<config_prfl::ConfigPrfl>,
     user_db: web::Data<UserDbApp>,
     profile_db: web::Data<ProfileDbApp>,
-    request: actix_web::HttpRequest,
+    user_id: web::Path<u32>,
 ) -> actix_web::Result<HttpResponse, ApiError> {
     let timer = if log_enabled!(Info) { Some(tm::now()) } else { None };
 
     // Get data from request.
-    let id_str = request.match_info().query("id").to_string();
-    let user_id = parser::parse_i32(&id_str).map_err(|e| {
-        let msg = &format!("`{}` - {}", "id", &e);
-        error!("{}.{}; {}", 416, err::MSG_PARSING_TYPE_NOT_SUPPORTED, &msg);
-        ApiError::create(416, err::MSG_PARSING_TYPE_NOT_SUPPORTED, &msg) // 416
-    })?;
+    let user_id: i32 = user_id.into_inner().try_into().unwrap();
 
     // Get profile information and a list of logo file names for user streams.
-    
     // Get the value of an entity (profile) by user ID.
-    let opt_profile = profile_db.get_profile_by_id(user_id).await
-    .map_err(|e| {
+    let opt_profile = profile_db.get_profile_by_id(user_id).await.map_err(|e| {
         error!("{}.{}; {}", 507, err::MSG_DATABASE, &e);
         ApiError::create(507, err::MSG_DATABASE, &e) // 507
     })?;
 
     // Filter for the list of stream logos by user ID.
-    let path_stream_log_files = profile_db.filter_stream_logos(user_id).await
-    .map_err(|e| {
+    let path_stream_log_files = profile_db.filter_stream_logos(user_id).await.map_err(|e| {
         error!("{}.{}; {}", 507, err::MSG_DATABASE, &e);
         ApiError::create(507, err::MSG_DATABASE, &e) // 507
     })?;
@@ -990,8 +1044,7 @@ pub async fn delete_profile(
     }
 
     // Delete an entity (profile).
-    let opt_user = user_db.delete_user(user_id).await
-    .map_err(|e| {
+    let opt_user = user_db.delete_user(user_id).await.map_err(|e| {
         error!("{}.{}; {}", 507, err::MSG_DATABASE, &e);
         ApiError::create(507, err::MSG_DATABASE, &e) // 507
     })?;
@@ -1009,7 +1062,7 @@ pub async fn delete_profile(
         let config_prfl = config_prfl.get_ref().clone();
         let alias_path_prfl = alias_path_profile::AliasPrfl::new(&config_prfl.prfl_avatar_files_dir);
         let alias_prfl = alias_path_prfl.as_ref();
-    
+
         // If the file path starts with alice, then the file corresponds to the entity type.
         // And only then can the file be deleted.
         if alias_prfl.starts_with_alias(&path_avatar_file) {
@@ -1041,12 +1094,12 @@ pub async fn delete_profile(
 ///
 /// One could call with following curl.
 /// ```text
-/// curl -i -X DELETE http://localhost:8080/api/profiles_current
+/// curl -i -X DELETE http://127.0.0.1:8080/api/profiles_current
 /// ```
 ///
 /// Return the deleted current user's profile (`UserProfileDto`) with status 200 or 204 (no content) if the current user's profile is not found.
 /// This will delete the user's image file. All user streams are also deleted, including stream logo files.
-/// 
+///
 #[utoipa::path(
     responses(
         (status = 200, description = "The current user's profile has been successfully deleted.", body = UserProfileDto,
@@ -1058,20 +1111,19 @@ pub async fn delete_profile(
             ))),
             ("without_avatar" = (summary = "without avatar", description = "User profile without avatar.",
                 value = json!(UserProfileDto::from(
-                UserProfile::new(2, "James_Miller", "James_Miller@gmail.us", UserRole::User, None, None, Some(PROFILE_THEME_DARK), 
+                UserProfile::new(2, "James_Miller", "James_Miller@gmail.us", UserRole::User, None, None, Some(PROFILE_THEME_DARK),
                     Some(PROFILE_LOCALE_DEF), None))
             )))),
         ),
         (status = 204, description = "The current user's profile was not found."),
         (status = 401, description = "An authorization token is required.", body = ApiError,
             example = json!(ApiError::new(401, err::MSG_MISSING_TOKEN))),
-        (status = 507, description = "Database error.", body = ApiError, 
+        (status = 507, description = "Database error.", body = ApiError,
             example = json!(ApiError::create(507, err::MSG_DATABASE, "Error while querying the database."))),
     ),
     security(("bearer_auth" = [])),
 )]
 // DELETE /api/profiles_current
-#[rustfmt::skip]
 #[delete("/api/profiles_current", wrap = "RequireAuth::allowed_roles(RequireAuth::all_roles())")]
 pub async fn delete_profile_current(
     authenticated: Authenticated,
@@ -1084,19 +1136,17 @@ pub async fn delete_profile_current(
     // Get current user details.
     let user = authenticated.deref();
     let user_id = user.id;
-    
+
     // Get profile information and a list of logo file names for user streams.
 
     // Get the value of an entity (profile) by user ID.
-    let opt_profile = profile_db.get_profile_by_id(user_id).await
-    .map_err(|e| {
+    let opt_profile = profile_db.get_profile_by_id(user_id).await.map_err(|e| {
         error!("{}.{}; {}", 507, err::MSG_DATABASE, &e);
         ApiError::create(507, err::MSG_DATABASE, &e) // 507
     })?;
 
     // Filter for the list of stream logos by user ID.
-    let path_stream_log_files = profile_db.filter_stream_logos(user_id).await
-    .map_err(|e| {
+    let path_stream_log_files = profile_db.filter_stream_logos(user_id).await.map_err(|e| {
         error!("{}.{}; {}", 507, err::MSG_DATABASE, &e);
         ApiError::create(507, err::MSG_DATABASE, &e) // 507
     })?;
@@ -1108,8 +1158,7 @@ pub async fn delete_profile_current(
     }
 
     // Delete an entity (profile).
-    let opt_user = user_db.delete_user(user_id).await
-    .map_err(|e| {
+    let opt_user = user_db.delete_user(user_id).await.map_err(|e| {
         error!("{}.{}; {}", 507, err::MSG_DATABASE, &e);
         ApiError::create(507, err::MSG_DATABASE, &e) // 507
     })?;
