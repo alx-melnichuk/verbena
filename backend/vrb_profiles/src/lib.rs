@@ -3,6 +3,8 @@ use std::fs;
 use actix_web::web::{Data, ServiceConfig};
 use vrb_db::db::DbPool2;
 
+use crate::config_prfl::ConfigPrfl;
+
 pub mod config_prfl;
 pub mod profile_controller;
 pub mod profile_db;
@@ -16,22 +18,21 @@ pub mod profile_test_put;
  *   Addendum: ConfigPrfl, ProfileDb.
  *   Use: UserDb, UserRegistrDb.
  */
-pub fn configure_data_and_server(db_pool: &DbPool2) -> impl FnOnce(&mut ServiceConfig) {
-    move |config: &mut ServiceConfig| {
-        // Creating a directory for upload the avatar.
-        let config_prfl = config_prfl::ConfigPrfl::init_by_env();
+pub fn configure_data_and_server(config: &mut ServiceConfig, db_pool: &DbPool2) {
+    // Get the configuration for "Profile".
+    let config_prfl = ConfigPrfl::init_by_env();
 
-        let avatar_files_dir = config_prfl.prfl_avatar_files_dir.clone();
-        fs::create_dir_all(&avatar_files_dir).expect(&format!("Error when creating the \"{}\" directory:", &avatar_files_dir));
+    let avatar_files_dir = config_prfl.prfl_avatar_files_dir.clone();
+    // Creating a directory for upload the avatar.
+    fs::create_dir_all(&avatar_files_dir).expect(&format!("Error when creating the \"{}\" directory:", &avatar_files_dir));
 
-        // used: profile_controller
-        config.app_data(Data::new(config_prfl));
+    // used: profile_controller
+    config.app_data(Data::new(config_prfl));
 
-        // used: profile_controller
-        let profile_db = profile_db::get_profile_db_app(db_pool);
-        config.app_data(Data::new(profile_db));
+    // used: profile_controller
+    let profile_db = profile_db::get_profile_db_app(db_pool);
+    config.app_data(Data::new(profile_db));
 
-        // Add configuration of internal services.
-        config.configure(profile_controller::configure());
-    }
+    // Add configuration of internal services.
+    config.configure(profile_controller::configure);
 }
