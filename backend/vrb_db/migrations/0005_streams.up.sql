@@ -275,7 +275,7 @@ BEGIN
     );
 
     -- Delete entries for all tag in stream_tags that no longer have "link_stream_tags_to_streams" links.
-    PERFORM delete2_stream_tag_deprecated(tags_remove);
+    PERFORM delete_stream_tag_deprecated(tags_remove);
   END IF;
 
   tags := ARRAY(
