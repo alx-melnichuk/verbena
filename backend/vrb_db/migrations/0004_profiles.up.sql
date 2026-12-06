@@ -44,7 +44,7 @@ CREATE TRIGGER trg_aft_ins_user_ins_profile
 -- **
 
 /* Add data from the "users" table. */
-INSERT INTO profiles (user_id, created_at, updated_at) 
+INSERT INTO profiles (user_id, created_at, updated_at)
 (SELECT id, created_at, updated_at FROM users);
 
 -- **
@@ -137,7 +137,7 @@ DECLARE
   rec_user RECORD;
   rec_profile RECORD;
 BEGIN
-  is_modify_user := _nickname IS NOT NULL OR _email IS NOT NULL OR _password IS NOT NULL _role;
+  is_modify_user := _nickname IS NOT NULL OR _email IS NOT NULL OR _password IS NOT NULL OR _role IS NOT NULL;
   is_modify_profile := _avatar IS NOT NULL OR _descript IS NOT NULL OR _theme IS NOT NULL OR _locale IS NOT NULL OR _settings IS NOT NULL;
   IF _user_id IS NULL OR (NOT is_modify_user AND  NOT is_modify_profile) THEN
     RETURN;
@@ -147,6 +147,7 @@ BEGIN
     UPDATE users SET
       nickname = COALESCE(_nickname, users.nickname),
       email = COALESCE(_email, users.email),
+      "password" = COALESCE(_password, users."password"),
       "role" = COALESCE(_role, users."role")
     WHERE users.id = _user_id
     RETURNING
