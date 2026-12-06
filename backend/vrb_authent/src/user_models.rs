@@ -264,7 +264,7 @@ impl UserMock {
     pub fn password_wrong() -> String {
         (0..(PASSWORD_MIN)).map(|_| 'a').collect()
     }
-    pub fn role_wrong() -> String {
+    pub fn role_invalid() -> String {
         let role = UserRole::all_values().get(0).unwrap().to_string();
         role[0..(role.len() - 1)].to_string()
     }
