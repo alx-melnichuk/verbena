@@ -47,18 +47,10 @@ export class ProfileSrv {
     }
 
     public async modifySettings(settingsDto: SettingsDto | null | undefined): Promise<UserDto | HttpErrorResponse | undefined> {
-        let value = undefined;
-        if (settingsDto === null) {
-            value = "{}"; // Reset
-        } else if (settingsDto !== undefined) {
-            const s1 = JSON.stringify(settingsDto);
-            value = (s1 != "{}" ? s1 : value);
-        }
-        if (!value) {
-            return Promise.resolve(undefined);
-        }
         const formData: FormData = new FormData();
-        formData.set("settings", value);
+        const content = JSON.stringify(settingsDto == null ? {} : settingsDto); // {} - Reset
+        const blob = new Blob([content], { type: "application/json" });
+        formData.set("settings", blob);
 
         const headers = new HttpHeaders({ "enctype": "multipart/form-data" });
         const url = Uri.appUri(`appApi://profiles`);
