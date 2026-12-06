@@ -2,15 +2,17 @@
 mod tests {
     use std::{borrow::Cow, fs, path};
 
-    use actix_multipart_test::MultiPartFormDataBuilder;
+    use actix_multipart::test::{TestFormField, create_form_data_payload_and_headers_from_fields};
     use actix_web::{
         self, App, body, dev,
-        http::StatusCode,
-        http::header::{CONTENT_TYPE, HeaderValue},
+        http::{
+            StatusCode,
+            header::{CONTENT_TYPE, HeaderValue},
+        },
         test,
     };
     use chrono::{Duration, SecondsFormat, Utc};
-    use serde_json;
+    use serde_json::{Value, from_slice, json};
     use vrb_authent::{
         config_jwt,
         user_db::tests::{ADMIN, USER, USER1, USER1_ID, USER2, UserDbTest},
@@ -22,33 +24,28 @@ mod tests {
     use crate::{
         config_strm,
         stream_controller::{
-            MSG_EXIST_IS_ACTIVE_STREAM, MSG_INVALID_FIELD_TAG, MSG_INVALID_STREAM_STATE, put_stream_and_tags, put_toggle_state,
-            tests as StreamCtrlTest,
+            MSG_EXIST_IS_ACTIVE_STREAM, MSG_INVALID_STREAM_STATE, config_put_stream_and_tags, put_toggle_state, tests as StreamCtrlTest,
         },
         stream_db::tests::StreamDbTest,
-        stream_models::{
-            MSG_DESCRIPT_MAX_LENGTH, MSG_DESCRIPT_MIN_LENGTH, MSG_MIN_VALID_STARTTIME, MSG_SOURCE_MAX_LENGTH, MSG_SOURCE_MIN_LENGTH,
-            MSG_TAG_MAX_AMOUNT, MSG_TAG_MAX_LENGTH, MSG_TAG_MIN_AMOUNT, MSG_TAG_MIN_LENGTH, MSG_TITLE_MAX_LENGTH, MSG_TITLE_MIN_LENGTH,
-            ModifyStreamAndTagsDto, StreamAndTagsDto, StreamMock, ToggleStreamStateDto,
-        },
+        stream_models::{self, ModifyStreamAndTagsDto, StreamAndTagsDto, StreamMock, ToggleStreamStateDto},
     };
 
     const MSG_FAILED_DESER: &str = "Failed to deserialize response from JSON.";
-    const MSG_CASTING_TO_TYPE: &str = "invalid digit found in string";
     const MSG_CONTENT_TYPE_NOT_FOUND: &str = "Could not find Content-Type header";
 
     // ** put_stream_and_tags **
 
     #[actix_web::test]
     async fn test_put_stream_and_tags_no_form() {
+        let config_strm = config_strm::get_test_config();
         let token1 = config_jwt::tests::get_token(USER1_ID);
         let data_u = UserDbTest::users(&[USER]);
         #[rustfmt::skip]
         let app = test::init_service(
-            App::new().service(put_stream_and_tags)
+            App::new().configure(|config| config_put_stream_and_tags(config, config_strm.clone()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
-                .configure(StreamDbTest::cfg_config_strm(config_strm::get_test_config()))
+                .configure(StreamDbTest::cfg_config_strm(config_strm))
                 .configure(StreamDbTest::cfg_stream_db(StreamDbTest::streams(&[])))
         ).await;
         #[rustfmt::skip]
@@ -66,70 +63,31 @@ mod tests {
     }
     #[actix_web::test]
     async fn test_put_stream_and_tags_empty_form() {
-        let (header, body) = MultiPartFormDataBuilder::new().build();
-
+        let (body, headers) = create_form_data_payload_and_headers_from_fields([]);
+        let content_type_value = headers.get(CONTENT_TYPE).unwrap();
+        let config_strm = config_strm::get_test_config();
         let token1 = config_jwt::tests::get_token(USER1_ID);
         let data_u = UserDbTest::users(&[USER]);
         #[rustfmt::skip]
         let app = test::init_service(
-            App::new().service(put_stream_and_tags)
+            App::new().configure(|config| config_put_stream_and_tags(config, config_strm.clone()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
-                .configure(StreamDbTest::cfg_config_strm(config_strm::get_test_config()))
+                .configure(StreamDbTest::cfg_config_strm(config_strm))
                 .configure(StreamDbTest::cfg_stream_db(StreamDbTest::streams(&[])))
         ).await;
         #[rustfmt::skip]
         let req = test::TestRequest::put().uri(&format!("/api/streams/1"))
             .insert_header(StreamCtrlTest::header_auth(&token1))
-            .insert_header(header).set_payload(body).to_request();
+            .insert_header((CONTENT_TYPE, content_type_value))
+            .set_payload(body).to_request();
 
         let resp: dev::ServiceResponse = test::call_service(&app, req).await;
         assert_eq!(resp.status(), StatusCode::EXPECTATION_FAILED); // 417
         #[rustfmt::skip]
         assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
         let body = body::to_bytes(resp.into_body()).await.unwrap();
-        let app_err_vec: Vec<ApiError> = serde_json::from_slice(&body).expect(MSG_FAILED_DESER);
-        assert_eq!(app_err_vec.len(), 1);
-        let app_err = app_err_vec.get(0).unwrap();
-        assert_eq!(app_err.message, err::MSG_NO_FIELDS_TO_UPDATE);
-        let key = Cow::Borrowed(validators::NM_NO_FIELDS_TO_UPDATE);
-        #[rustfmt::skip]
-        let names1 = app_err.params.get(&key).unwrap().get("validNames").unwrap().as_str().unwrap();
-        let names2 = [ModifyStreamAndTagsDto::valid_names(), vec!["logofile"]].concat().join(",");
-        assert_eq!(names1, &names2);
-    }
-    #[actix_web::test]
-    async fn test_put_stream_and_tags_invalid_name() {
-        let name1_file = "test_put_stream_invalid_name.png";
-        let path_name1_file = format!("./{}", &name1_file);
-        png_files::save_file_png(&path_name1_file, 2).unwrap();
-        #[rustfmt::skip]
-        let (header, body) = MultiPartFormDataBuilder::new()
-            .with_file(path_name1_file.clone(), "logofile1", "image/png", name1_file)
-            .build();
-
-        let token1 = config_jwt::tests::get_token(USER1_ID);
-        let data_u = UserDbTest::users(&[USER]);
-        #[rustfmt::skip]
-        let app = test::init_service(
-            App::new().service(put_stream_and_tags)
-                .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserDbTest::cfg_user_db(data_u))
-                .configure(StreamDbTest::cfg_config_strm(config_strm::get_test_config()))
-                .configure(StreamDbTest::cfg_stream_db(StreamDbTest::streams(&[])))
-        ).await;
-        #[rustfmt::skip]
-        let req = test::TestRequest::put().uri("/api/streams/1")
-            .insert_header(StreamCtrlTest::header_auth(&token1))
-            .insert_header(header).set_payload(body).to_request();
-
-        let resp: dev::ServiceResponse = test::call_service(&app, req).await;
-        let _ = fs::remove_file(&path_name1_file);
-        assert_eq!(resp.status(), StatusCode::EXPECTATION_FAILED); // 417
-        #[rustfmt::skip]
-        assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
-        let body = body::to_bytes(resp.into_body()).await.unwrap();
-        let app_err_vec: Vec<ApiError> = serde_json::from_slice(&body).expect(MSG_FAILED_DESER);
+        let app_err_vec: Vec<ApiError> = from_slice(&body).expect(MSG_FAILED_DESER);
         assert_eq!(app_err_vec.len(), 1);
         let app_err = app_err_vec.get(0).unwrap();
         assert_eq!(app_err.message, err::MSG_NO_FIELDS_TO_UPDATE);
@@ -143,429 +101,62 @@ mod tests {
     async fn test_put_stream_and_tags_invalid_id() {
         let stream_id_bad = "100a".to_string();
         #[rustfmt::skip]
-        let (header, body) = MultiPartFormDataBuilder::new()
-            .with_text("title", "".to_string()).build();
-
+        let (body, headers) = create_form_data_payload_and_headers_from_fields([
+            TestFormField::new("title", "".to_string()).content_type(mime::TEXT_PLAIN),
+        ]);
+        let content_type_value = headers.get(CONTENT_TYPE).unwrap();
+        let config_strm = config_strm::get_test_config();
         let token1 = config_jwt::tests::get_token(USER1_ID);
         let data_u = UserDbTest::users(&[USER]);
         #[rustfmt::skip]
         let app = test::init_service(
-            App::new().service(put_stream_and_tags)
+            App::new().configure(|config| config_put_stream_and_tags(config, config_strm.clone()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
-                .configure(StreamDbTest::cfg_config_strm(config_strm::get_test_config()))
+                .configure(StreamDbTest::cfg_config_strm(config_strm))
                 .configure(StreamDbTest::cfg_stream_db(StreamDbTest::streams(&[])))
         ).await;
         #[rustfmt::skip]
         let req = test::TestRequest::put().uri(&format!("/api/streams/{}", &stream_id_bad))
-            .insert_header(StreamCtrlTest::header_auth(&token1)).insert_header(header).set_payload(body).to_request();
+            .insert_header(StreamCtrlTest::header_auth(&token1))
+            .insert_header((CONTENT_TYPE, content_type_value))
+            .set_payload(body).to_request();
 
         let resp: dev::ServiceResponse = test::call_service(&app, req).await;
-        assert_eq!(resp.status(), StatusCode::RANGE_NOT_SATISFIABLE); // 416
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND); // 404
         #[rustfmt::skip]
-        assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
+        assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("text/plain; charset=utf-8"));
         let body = body::to_bytes(resp.into_body()).await.unwrap();
-        let app_err: ApiError = serde_json::from_slice(&body).expect(MSG_FAILED_DESER);
-        assert_eq!(app_err.status, StatusCode::RANGE_NOT_SATISFIABLE.as_u16());
-        let error = format!("{} ({})", "invalid digit found in string", stream_id_bad);
-        #[rustfmt::skip]
-        assert_eq!(app_err.message, format!("{}; `{}` - {}", err::MSG_PARSING_TYPE_NOT_SUPPORTED, "id", &error));
+        let body_str = String::from_utf8_lossy(&body);
+        assert_eq!(body_str, format!("can not parse \"{}\" to a u32", stream_id_bad));
     }
     #[actix_web::test]
-    async fn test_put_stream_and_tags_title_min() {
-        let (header, body) = MultiPartFormDataBuilder::new().with_text("title", StreamMock::title_min()).build();
+    async fn test_put_stream_and_tags_field_name_min() {
+        let title_min = StreamMock::title_min();
+        let descript_min = StreamMock::descript_min();
+        let source_min = StreamMock::source_min();
+        let tags_min = vec![StreamMock::tag_name_min()];
 
+        let exp_err_vec = ApiError::validations(vec![
+            stream_models::validate_title(&title_min).err().unwrap(),
+            stream_models::validate_descript(&descript_min).err().unwrap(),
+            stream_models::validate_source(&source_min).err().unwrap(),
+            stream_models::validate_tags(&tags_min).err().unwrap(),
+        ]);
+        #[rustfmt::skip]
+        let (body, headers) = create_form_data_payload_and_headers_from_fields([
+            TestFormField::new("title", title_min).content_type(mime::TEXT_PLAIN),
+            TestFormField::new("descript", descript_min).content_type(mime::TEXT_PLAIN),
+            TestFormField::new("source", source_min).content_type(mime::TEXT_PLAIN),
+            TestFormField::new("tags", tags_min[0].clone()).content_type(mime::TEXT_PLAIN),
+        ]);
+        let content_type_value = headers.get(CONTENT_TYPE).unwrap();
+        let config_strm = config_strm::get_test_config();
         let token1 = config_jwt::tests::get_token(USER1_ID);
         let data_u = UserDbTest::users(&[USER]);
         #[rustfmt::skip]
         let app = test::init_service(
-            App::new().service(put_stream_and_tags)
-                .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserDbTest::cfg_user_db(data_u))
-                .configure(StreamDbTest::cfg_config_strm(config_strm::get_test_config()))
-                .configure(StreamDbTest::cfg_stream_db(StreamDbTest::streams(&[])))
-        ).await;
-        #[rustfmt::skip]
-        let req = test::TestRequest::put().uri("/api/streams/1").insert_header(StreamCtrlTest::header_auth(&token1))
-            .insert_header(header).set_payload(body).to_request();
-
-        let resp: dev::ServiceResponse = test::call_service(&app, req).await;
-        assert_eq!(resp.status(), StatusCode::EXPECTATION_FAILED); // 417
-        #[rustfmt::skip]
-        assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
-        let body = body::to_bytes(resp.into_body()).await.unwrap();
-        let app_err_vec: Vec<ApiError> = serde_json::from_slice(&body).expect(MSG_FAILED_DESER);
-        #[rustfmt::skip]
-        StreamCtrlTest::check_app_err(app_err_vec, StatusCode::EXPECTATION_FAILED.as_u16(), &[MSG_TITLE_MIN_LENGTH]);
-    }
-    #[actix_web::test]
-    async fn test_put_stream_and_tags_title_max() {
-        let (header, body) = MultiPartFormDataBuilder::new().with_text("title", StreamMock::title_max()).build();
-
-        let token1 = config_jwt::tests::get_token(USER1_ID);
-        let data_u = UserDbTest::users(&[USER]);
-        #[rustfmt::skip]
-        let app = test::init_service(
-            App::new().service(put_stream_and_tags)
-                .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserDbTest::cfg_user_db(data_u))
-                .configure(StreamDbTest::cfg_config_strm(config_strm::get_test_config()))
-                .configure(StreamDbTest::cfg_stream_db(StreamDbTest::streams(&[])))
-        ).await;
-        #[rustfmt::skip]
-        let req = test::TestRequest::put().uri("/api/streams/1").insert_header(StreamCtrlTest::header_auth(&token1))
-            .insert_header(header).set_payload(body).to_request();
-
-        let resp: dev::ServiceResponse = test::call_service(&app, req).await;
-        assert_eq!(resp.status(), StatusCode::EXPECTATION_FAILED); // 417
-        #[rustfmt::skip]
-        assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
-        let body = body::to_bytes(resp.into_body()).await.unwrap();
-        let app_err_vec: Vec<ApiError> = serde_json::from_slice(&body).expect(MSG_FAILED_DESER);
-        #[rustfmt::skip]
-        StreamCtrlTest::check_app_err(app_err_vec, StatusCode::EXPECTATION_FAILED.as_u16(), &[MSG_TITLE_MAX_LENGTH]);
-    }
-    #[actix_web::test]
-    async fn test_put_stream_and_tags_descript_min() {
-        let (header, body) = MultiPartFormDataBuilder::new().with_text("descript", StreamMock::descript_min()).build();
-
-        let token1 = config_jwt::tests::get_token(USER1_ID);
-        let data_u = UserDbTest::users(&[USER]);
-        #[rustfmt::skip]
-        let app = test::init_service(
-            App::new().service(put_stream_and_tags)
-                .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserDbTest::cfg_user_db(data_u))
-                .configure(StreamDbTest::cfg_config_strm(config_strm::get_test_config()))
-                .configure(StreamDbTest::cfg_stream_db(StreamDbTest::streams(&[])))
-        ).await;
-        #[rustfmt::skip]
-        let req = test::TestRequest::put().uri("/api/streams/1").insert_header(StreamCtrlTest::header_auth(&token1))
-            .insert_header(header).set_payload(body).to_request();
-
-        let resp: dev::ServiceResponse = test::call_service(&app, req).await;
-        assert_eq!(resp.status(), StatusCode::EXPECTATION_FAILED); // 417
-        #[rustfmt::skip]
-        assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
-        let body = body::to_bytes(resp.into_body()).await.unwrap();
-        let app_err_vec: Vec<ApiError> = serde_json::from_slice(&body).expect(MSG_FAILED_DESER);
-        #[rustfmt::skip]
-        StreamCtrlTest::check_app_err(app_err_vec, StatusCode::EXPECTATION_FAILED.as_u16(), &[MSG_DESCRIPT_MIN_LENGTH]);
-    }
-    #[actix_web::test]
-    async fn test_put_stream_and_tags_descript_max() {
-        let (header, body) = MultiPartFormDataBuilder::new().with_text("descript", StreamMock::descript_max()).build();
-
-        let token1 = config_jwt::tests::get_token(USER1_ID);
-        let data_u = UserDbTest::users(&[USER]);
-        #[rustfmt::skip]
-        let app = test::init_service(
-            App::new().service(put_stream_and_tags)
-                .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserDbTest::cfg_user_db(data_u))
-                .configure(StreamDbTest::cfg_config_strm(config_strm::get_test_config()))
-                .configure(StreamDbTest::cfg_stream_db(StreamDbTest::streams(&[])))
-        ).await;
-        #[rustfmt::skip]
-        let req = test::TestRequest::put().uri("/api/streams/1").insert_header(StreamCtrlTest::header_auth(&token1))
-            .insert_header(header).set_payload(body).to_request();
-
-        let resp: dev::ServiceResponse = test::call_service(&app, req).await;
-        assert_eq!(resp.status(), StatusCode::EXPECTATION_FAILED); // 417
-        #[rustfmt::skip]
-        assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
-        let body = body::to_bytes(resp.into_body()).await.unwrap();
-        let app_err_vec: Vec<ApiError> = serde_json::from_slice(&body).expect(MSG_FAILED_DESER);
-        #[rustfmt::skip]
-        StreamCtrlTest::check_app_err(app_err_vec, StatusCode::EXPECTATION_FAILED.as_u16(), &[MSG_DESCRIPT_MAX_LENGTH]);
-    }
-    #[actix_web::test]
-    async fn test_put_stream_and_tags_starttime_now() {
-        let starttime_s = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
-        #[rustfmt::skip]
-        let (header, body) = MultiPartFormDataBuilder::new()
-            .with_text("starttime", starttime_s).build();
-
-        let token1 = config_jwt::tests::get_token(USER1_ID);
-        let data_u = UserDbTest::users(&[USER]);
-        #[rustfmt::skip]
-        let app = test::init_service(
-            App::new().service(put_stream_and_tags)
-                .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserDbTest::cfg_user_db(data_u))
-                .configure(StreamDbTest::cfg_config_strm(config_strm::get_test_config()))
-                .configure(StreamDbTest::cfg_stream_db(StreamDbTest::streams(&[])))
-        ).await;
-        #[rustfmt::skip]
-        let req = test::TestRequest::put().uri("/api/streams/1").insert_header(StreamCtrlTest::header_auth(&token1))
-            .insert_header(header).set_payload(body).to_request();
-
-        let resp: dev::ServiceResponse = test::call_service(&app, req).await;
-        assert_eq!(resp.status(), StatusCode::EXPECTATION_FAILED); // 417
-        #[rustfmt::skip]
-        assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
-        let body = body::to_bytes(resp.into_body()).await.unwrap();
-        let app_err_vec: Vec<ApiError> = serde_json::from_slice(&body).expect(MSG_FAILED_DESER);
-        #[rustfmt::skip]
-        StreamCtrlTest::check_app_err(app_err_vec, StatusCode::EXPECTATION_FAILED.as_u16(), &[MSG_MIN_VALID_STARTTIME]);
-    }
-    #[actix_web::test]
-    async fn test_put_stream_and_tags_source_min() {
-        let (header, body) = MultiPartFormDataBuilder::new().with_text("source", StreamMock::source_min()).build();
-
-        let token1 = config_jwt::tests::get_token(USER1_ID);
-        let data_u = UserDbTest::users(&[USER]);
-        #[rustfmt::skip]
-        let app = test::init_service(
-            App::new().service(put_stream_and_tags)
-                .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserDbTest::cfg_user_db(data_u))
-                .configure(StreamDbTest::cfg_config_strm(config_strm::get_test_config()))
-                .configure(StreamDbTest::cfg_stream_db(StreamDbTest::streams(&[])))
-        ).await;
-        #[rustfmt::skip]
-        let req = test::TestRequest::put().uri("/api/streams/1").insert_header(StreamCtrlTest::header_auth(&token1))
-            .insert_header(header).set_payload(body).to_request();
-
-        let resp: dev::ServiceResponse = test::call_service(&app, req).await;
-        assert_eq!(resp.status(), StatusCode::EXPECTATION_FAILED); // 417
-        #[rustfmt::skip]
-        assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
-        let body = body::to_bytes(resp.into_body()).await.unwrap();
-        let app_err_vec: Vec<ApiError> = serde_json::from_slice(&body).expect(MSG_FAILED_DESER);
-        #[rustfmt::skip]
-        StreamCtrlTest::check_app_err(app_err_vec, StatusCode::EXPECTATION_FAILED.as_u16(), &[MSG_SOURCE_MIN_LENGTH]);
-    }
-    #[actix_web::test]
-    async fn test_put_stream_and_tags_source_max() {
-        let (header, body) = MultiPartFormDataBuilder::new().with_text("source", StreamMock::source_max()).build();
-
-        let token1 = config_jwt::tests::get_token(USER1_ID);
-        let data_u = UserDbTest::users(&[USER]);
-        #[rustfmt::skip]
-        let app = test::init_service(
-            App::new().service(put_stream_and_tags)
-                .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserDbTest::cfg_user_db(data_u))
-                .configure(StreamDbTest::cfg_config_strm(config_strm::get_test_config()))
-                .configure(StreamDbTest::cfg_stream_db(StreamDbTest::streams(&[])))
-        ).await;
-        #[rustfmt::skip]
-        let req = test::TestRequest::put().uri("/api/streams/1").insert_header(StreamCtrlTest::header_auth(&token1))
-            .insert_header(header).set_payload(body).to_request();
-
-        let resp: dev::ServiceResponse = test::call_service(&app, req).await;
-        assert_eq!(resp.status(), StatusCode::EXPECTATION_FAILED); // 417
-        #[rustfmt::skip]
-        assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
-        let body = body::to_bytes(resp.into_body()).await.unwrap();
-        let app_err_vec: Vec<ApiError> = serde_json::from_slice(&body).expect(MSG_FAILED_DESER);
-        #[rustfmt::skip]
-        StreamCtrlTest::check_app_err(app_err_vec, StatusCode::EXPECTATION_FAILED.as_u16(), &[MSG_SOURCE_MAX_LENGTH]);
-    }
-    #[actix_web::test]
-    async fn test_put_stream_and_tags_tags_min_amount() {
-        let tags = StreamMock::tag_names_min();
-        if tags.len() <= 0 {
-            return;
-        }
-        let (header, body) = MultiPartFormDataBuilder::new()
-            .with_text("tags", serde_json::to_string(&tags).unwrap())
-            .build();
-
-        let token1 = config_jwt::tests::get_token(USER1_ID);
-        let data_u = UserDbTest::users(&[USER]);
-        #[rustfmt::skip]
-        let app = test::init_service(
-            App::new().service(put_stream_and_tags)
-                .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserDbTest::cfg_user_db(data_u))
-                .configure(StreamDbTest::cfg_config_strm(config_strm::get_test_config()))
-                .configure(StreamDbTest::cfg_stream_db(StreamDbTest::streams(&[])))
-        ).await;
-        #[rustfmt::skip]
-        let req = test::TestRequest::put().uri("/api/streams/1").insert_header(StreamCtrlTest::header_auth(&token1))
-            .insert_header(header).set_payload(body).to_request();
-
-        let resp: dev::ServiceResponse = test::call_service(&app, req).await;
-        assert_eq!(resp.status(), StatusCode::EXPECTATION_FAILED); // 417
-        #[rustfmt::skip]
-        assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
-        let body = body::to_bytes(resp.into_body()).await.unwrap();
-        let app_err_vec: Vec<ApiError> = serde_json::from_slice(&body).expect(MSG_FAILED_DESER);
-        #[rustfmt::skip]
-        StreamCtrlTest::check_app_err(app_err_vec, StatusCode::EXPECTATION_FAILED.as_u16(), &[MSG_TAG_MIN_AMOUNT]);
-    }
-    #[actix_web::test]
-    async fn test_put_stream_and_tags_tags_max_amount() {
-        let tags = StreamMock::tag_names_max();
-        let (header, body) = MultiPartFormDataBuilder::new()
-            .with_text("tags", serde_json::to_string(&tags).unwrap())
-            .build();
-
-        let token1 = config_jwt::tests::get_token(USER1_ID);
-        let data_u = UserDbTest::users(&[USER]);
-        #[rustfmt::skip]
-        let app = test::init_service(
-            App::new().service(put_stream_and_tags)
-                .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserDbTest::cfg_user_db(data_u))
-                .configure(StreamDbTest::cfg_config_strm(config_strm::get_test_config()))
-                .configure(StreamDbTest::cfg_stream_db(StreamDbTest::streams(&[])))
-        ).await;
-        #[rustfmt::skip]
-        let req = test::TestRequest::put().uri("/api/streams/1").insert_header(StreamCtrlTest::header_auth(&token1))
-            .insert_header(header).set_payload(body).to_request();
-
-        let resp: dev::ServiceResponse = test::call_service(&app, req).await;
-        assert_eq!(resp.status(), StatusCode::EXPECTATION_FAILED); // 417
-        #[rustfmt::skip]
-        assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
-        let body = body::to_bytes(resp.into_body()).await.unwrap();
-        let app_err_vec: Vec<ApiError> = serde_json::from_slice(&body).expect(MSG_FAILED_DESER);
-        #[rustfmt::skip]
-        StreamCtrlTest::check_app_err(app_err_vec, StatusCode::EXPECTATION_FAILED.as_u16(), &[MSG_TAG_MAX_AMOUNT]);
-    }
-    #[actix_web::test]
-    async fn test_put_stream_and_tags_tag_name_min() {
-        let tags: Vec<String> = vec![StreamMock::tag_name_min()];
-        let (header, body) = MultiPartFormDataBuilder::new()
-            .with_text("tags", serde_json::to_string(&tags).unwrap())
-            .build();
-
-        let token1 = config_jwt::tests::get_token(USER1_ID);
-        let data_u = UserDbTest::users(&[USER]);
-        #[rustfmt::skip]
-        let app = test::init_service(
-            App::new().service(put_stream_and_tags)
-                .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserDbTest::cfg_user_db(data_u))
-                .configure(StreamDbTest::cfg_config_strm(config_strm::get_test_config()))
-                .configure(StreamDbTest::cfg_stream_db(StreamDbTest::streams(&[])))
-        ).await;
-        #[rustfmt::skip]
-        let req = test::TestRequest::put().uri("/api/streams/1").insert_header(StreamCtrlTest::header_auth(&token1))
-            .insert_header(header).set_payload(body).to_request();
-
-        let resp: dev::ServiceResponse = test::call_service(&app, req).await;
-        assert_eq!(resp.status(), StatusCode::EXPECTATION_FAILED); // 417
-        #[rustfmt::skip]
-        assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
-        let body = body::to_bytes(resp.into_body()).await.unwrap();
-        let app_err_vec: Vec<ApiError> = serde_json::from_slice(&body).expect(MSG_FAILED_DESER);
-        #[rustfmt::skip]
-        StreamCtrlTest::check_app_err(app_err_vec, StatusCode::EXPECTATION_FAILED.as_u16(), &[MSG_TAG_MIN_LENGTH]);
-    }
-    #[actix_web::test]
-    async fn test_put_stream_and_tags_tag_name_max() {
-        let tags: Vec<String> = vec![StreamMock::tag_name_max()];
-        let (header, body) = MultiPartFormDataBuilder::new()
-            .with_text("tags", serde_json::to_string(&tags).unwrap())
-            .build();
-
-        let token1 = config_jwt::tests::get_token(USER1_ID);
-        let data_u = UserDbTest::users(&[USER]);
-        #[rustfmt::skip]
-        let app = test::init_service(
-            App::new().service(put_stream_and_tags)
-                .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserDbTest::cfg_user_db(data_u))
-                .configure(StreamDbTest::cfg_config_strm(config_strm::get_test_config()))
-                .configure(StreamDbTest::cfg_stream_db(StreamDbTest::streams(&[])))
-        ).await;
-        #[rustfmt::skip]
-        let req = test::TestRequest::put().uri("/api/streams/1").insert_header(StreamCtrlTest::header_auth(&token1))
-            .insert_header(header).set_payload(body).to_request();
-
-        let resp: dev::ServiceResponse = test::call_service(&app, req).await;
-        assert_eq!(resp.status(), StatusCode::EXPECTATION_FAILED); // 417
-        #[rustfmt::skip]
-        assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
-        let body = body::to_bytes(resp.into_body()).await.unwrap();
-        let app_err_vec: Vec<ApiError> = serde_json::from_slice(&body).expect(MSG_FAILED_DESER);
-        #[rustfmt::skip]
-        StreamCtrlTest::check_app_err(app_err_vec, StatusCode::EXPECTATION_FAILED.as_u16(), &[MSG_TAG_MAX_LENGTH]);
-    }
-    #[actix_web::test]
-    async fn test_put_stream_and_tags_invalid_tag() {
-        #[rustfmt::skip]
-        let (header, body) = MultiPartFormDataBuilder::new()
-            .with_text("tags", "aaa").build();
-
-        let token1 = config_jwt::tests::get_token(USER1_ID);
-        let data_u = UserDbTest::users(&[USER]);
-        #[rustfmt::skip]
-        let app = test::init_service(
-            App::new().service(put_stream_and_tags)
-                .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserDbTest::cfg_user_db(data_u))
-                .configure(StreamDbTest::cfg_config_strm(config_strm::get_test_config()))
-                .configure(StreamDbTest::cfg_stream_db(StreamDbTest::streams(&[])))
-        ).await;
-        #[rustfmt::skip]
-        let req = test::TestRequest::put().uri("/api/streams/1").insert_header(StreamCtrlTest::header_auth(&token1))
-            .insert_header(header).set_payload(body).to_request();
-
-        let resp: dev::ServiceResponse = test::call_service(&app, req).await;
-        assert_eq!(resp.status(), StatusCode::NOT_ACCEPTABLE); // 406
-        #[rustfmt::skip]
-        assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
-        let body = body::to_bytes(resp.into_body()).await.unwrap();
-        let app_err: ApiError = serde_json::from_slice(&body).expect(MSG_FAILED_DESER);
-        assert_eq!(app_err.status, StatusCode::NOT_ACCEPTABLE.as_u16());
-        #[rustfmt::skip]
-        let message = format!("{}; {}", MSG_INVALID_FIELD_TAG, "expected value at line 1 column 1");
-        assert_eq!(app_err.message, message);
-    }
-    #[actix_web::test]
-    async fn test_put_stream_and_tags_invalid_tag_vec() {
-        #[rustfmt::skip]
-        let (header, body) = MultiPartFormDataBuilder::new()
-            .with_text("tags", "[\"tag\"").build();
-
-        let token1 = config_jwt::tests::get_token(USER1_ID);
-        let data_u = UserDbTest::users(&[USER]);
-        #[rustfmt::skip]
-        let app = test::init_service(
-            App::new().service(put_stream_and_tags)
-                .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserDbTest::cfg_user_db(data_u))
-                .configure(StreamDbTest::cfg_config_strm(config_strm::get_test_config()))
-                .configure(StreamDbTest::cfg_stream_db(StreamDbTest::streams(&[])))
-        ).await;
-        #[rustfmt::skip]
-        let req = test::TestRequest::put().uri("/api/streams/1").insert_header(StreamCtrlTest::header_auth(&token1))
-            .insert_header(header).set_payload(body).to_request();
-
-        let resp: dev::ServiceResponse = test::call_service(&app, req).await;
-        assert_eq!(resp.status(), StatusCode::NOT_ACCEPTABLE); // 406
-        #[rustfmt::skip]
-        assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
-        let body = body::to_bytes(resp.into_body()).await.unwrap();
-        let app_err: ApiError = serde_json::from_slice(&body).expect(MSG_FAILED_DESER);
-        assert_eq!(app_err.status, StatusCode::NOT_ACCEPTABLE.as_u16());
-        #[rustfmt::skip]
-        let message = format!("{}; {}", MSG_INVALID_FIELD_TAG, "EOF while parsing a list at line 1 column 6");
-        assert_eq!(app_err.message, message);
-    }
-    #[actix_web::test]
-    async fn test_put_stream_and_tags_invalid_file_size() {
-        let name1_file = "test_put_stream_invalid_file_size.png";
-        let path_name1_file = format!("./{}", &name1_file);
-        let (size, _name) = png_files::save_file_png(&path_name1_file, 2).unwrap();
-        #[rustfmt::skip]
-        let (header, body) = MultiPartFormDataBuilder::new()
-            .with_file(path_name1_file.clone(), "logofile", "image/png", name1_file)
-            .build();
-
-        let token1 = config_jwt::tests::get_token(USER1_ID);
-        let data_u = UserDbTest::users(&[USER]);
-        let mut config_strm = config_strm::get_test_config();
-        config_strm.strm_logo_max_size = 160;
-        let strm_logo_max_size = config_strm.strm_logo_max_size;
-        #[rustfmt::skip]
-        let app = test::init_service(
-            App::new().service(put_stream_and_tags)
+            App::new().configure(|config| config_put_stream_and_tags(config, config_strm.clone()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(StreamDbTest::cfg_config_strm(config_strm))
@@ -574,192 +165,488 @@ mod tests {
         #[rustfmt::skip]
         let req = test::TestRequest::put().uri("/api/streams/1")
             .insert_header(StreamCtrlTest::header_auth(&token1))
-            .insert_header(header).set_payload(body).to_request();
+            .insert_header((CONTENT_TYPE, content_type_value))
+            .set_payload(body).to_request();
 
         let resp: dev::ServiceResponse = test::call_service(&app, req).await;
-        let _ = fs::remove_file(path_name1_file);
-        assert_eq!(resp.status(), StatusCode::PAYLOAD_TOO_LARGE); // 413
+        assert_eq!(resp.status(), StatusCode::EXPECTATION_FAILED); // 417
         #[rustfmt::skip]
         assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
         let body = body::to_bytes(resp.into_body()).await.unwrap();
-        let app_err: ApiError = serde_json::from_slice(&body).expect(MSG_FAILED_DESER);
-        assert_eq!(app_err.status, StatusCode::PAYLOAD_TOO_LARGE.as_u16());
-        assert_eq!(app_err.message, err::MSG_INVALID_FILE_SIZE);
-        #[rustfmt::skip]
-        let json = serde_json::json!({ "actualFileSize": size, "maxFileSize": strm_logo_max_size });
-        assert_eq!(*app_err.params.get("invalidFileSize").unwrap(), json);
+        let app_err_vec: Vec<ApiError> = from_slice(&body).expect(MSG_FAILED_DESER);
+        assert_eq!(exp_err_vec, app_err_vec);
     }
     #[actix_web::test]
-    async fn test_put_stream_and_tags_invalid_file_type() {
-        let name1_file = "test_put_stream_invalid_file_type.png";
-        let path_name1_file = format!("./{}", &name1_file);
-        png_files::save_file_png(&path_name1_file, 1).unwrap();
-        #[rustfmt::skip]
-        let (header, body) = MultiPartFormDataBuilder::new()
-            .with_file(path_name1_file.clone(), "logofile", "image/bmp", name1_file)
-            .build();
+    async fn test_put_stream_and_tags_field_name_max() {
+        let title_max = StreamMock::title_max();
+        let descript_max = StreamMock::descript_max();
+        let source_max = StreamMock::source_max();
+        let tags_max = vec![StreamMock::tag_name_max()];
 
+        let exp_err_vec = ApiError::validations(vec![
+            stream_models::validate_title(&title_max).err().unwrap(),
+            stream_models::validate_descript(&descript_max).err().unwrap(),
+            stream_models::validate_source(&source_max).err().unwrap(),
+            stream_models::validate_tags(&tags_max).err().unwrap(),
+        ]);
+        #[rustfmt::skip]
+        let (body, headers) = create_form_data_payload_and_headers_from_fields([
+            TestFormField::new("title", title_max).content_type(mime::TEXT_PLAIN),
+            TestFormField::new("descript", descript_max).content_type(mime::TEXT_PLAIN),
+            TestFormField::new("source", source_max).content_type(mime::TEXT_PLAIN),
+            TestFormField::new("tags", tags_max[0].clone()).content_type(mime::TEXT_PLAIN),
+        ]);
+        let content_type_value = headers.get(CONTENT_TYPE).unwrap();
+        let config_strm = config_strm::get_test_config();
         let token1 = config_jwt::tests::get_token(USER1_ID);
         let data_u = UserDbTest::users(&[USER]);
-        let config_strm = config_strm::get_test_config();
-        let valid_file_types: Vec<String> = config_strm.strm_logo_valid_types.clone();
         #[rustfmt::skip]
         let app = test::init_service(
-            App::new().service(put_stream_and_tags)
+            App::new().configure(|config| config_put_stream_and_tags(config, config_strm.clone()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(StreamDbTest::cfg_config_strm(config_strm))
                 .configure(StreamDbTest::cfg_stream_db(StreamDbTest::streams(&[])))
         ).await;
         #[rustfmt::skip]
-        let req = test::TestRequest::put().uri("/api/streams/1").insert_header(StreamCtrlTest::header_auth(&token1))
-            .insert_header(header).set_payload(body).to_request();
+        let req = test::TestRequest::put().uri("/api/streams/1")
+            .insert_header(StreamCtrlTest::header_auth(&token1))
+            .insert_header((CONTENT_TYPE, content_type_value))
+            .set_payload(body).to_request();
 
         let resp: dev::ServiceResponse = test::call_service(&app, req).await;
-        let _ = fs::remove_file(path_name1_file);
+        assert_eq!(resp.status(), StatusCode::EXPECTATION_FAILED); // 417
+        #[rustfmt::skip]
+        assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
+        let body = body::to_bytes(resp.into_body()).await.unwrap();
+        let app_err_vec: Vec<ApiError> = from_slice(&body).expect(MSG_FAILED_DESER);
+        assert_eq!(exp_err_vec, app_err_vec);
+    }
+    #[actix_web::test]
+    async fn test_put_stream_and_tags_starttime_now() {
+        let starttime = Utc::now();
+        let starttime_s = starttime.to_rfc3339_opts(SecondsFormat::Millis, true);
+        #[rustfmt::skip]
+        let mut exp_err_vec = ApiError::validations(vec![
+            stream_models::validate_starttime(&starttime).err().unwrap(),
+        ]);
+        #[rustfmt::skip]
+        let (body, headers) = create_form_data_payload_and_headers_from_fields([
+            TestFormField::new("starttime", starttime_s).content_type(mime::TEXT_PLAIN),
+        ]);
+        let content_type_value = headers.get(CONTENT_TYPE).unwrap();
+        let config_strm = config_strm::get_test_config();
+        let token1 = config_jwt::tests::get_token(USER1_ID);
+        let data_u = UserDbTest::users(&[USER]);
+        #[rustfmt::skip]
+        let app = test::init_service(
+            App::new().configure(|config| config_put_stream_and_tags(config, config_strm.clone()))
+                .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
+                .configure(UserDbTest::cfg_user_db(data_u))
+                .configure(StreamDbTest::cfg_config_strm(config_strm))
+                .configure(StreamDbTest::cfg_stream_db(StreamDbTest::streams(&[])))
+        ).await;
+        #[rustfmt::skip]
+        let req = test::TestRequest::put().uri("/api/streams/1")
+            .insert_header(StreamCtrlTest::header_auth(&token1))
+            .insert_header((CONTENT_TYPE, content_type_value))
+            .set_payload(body).to_request();
+
+        let resp: dev::ServiceResponse = test::call_service(&app, req).await;
+        assert_eq!(resp.status(), StatusCode::EXPECTATION_FAILED); // 417
+        #[rustfmt::skip]
+        assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
+        let body = body::to_bytes(resp.into_body()).await.unwrap();
+        let mut app_err_vec: Vec<ApiError> = from_slice(&body).expect(MSG_FAILED_DESER);
+
+        let exp_err_start = exp_err_vec[0].params.get_mut("minValidDateTime").unwrap();
+        exp_err_start["minDateTime"] = Value::String(exp_err_start["minDateTime"].as_str().unwrap()[0..19].to_string());
+
+        let app_err_start = app_err_vec[0].params.get_mut("minValidDateTime").unwrap();
+        app_err_start["minDateTime"] = Value::String(app_err_start["minDateTime"].as_str().unwrap()[0..19].to_string());
+
+        assert_eq!(exp_err_vec, app_err_vec);
+    }
+    #[actix_web::test]
+    async fn test_put_stream_and_tags_tags_min_amount() {
+        let tags_min_amount = StreamMock::tag_names_min();
+        if tags_min_amount.len() == 0 {
+            return;
+        }
+        #[rustfmt::skip]
+        let exp_err_vec = ApiError::validations(vec![
+            stream_models::validate_tags(&tags_min_amount).err().unwrap(),
+        ]);
+        #[rustfmt::skip]
+        let tag_vec: Vec<TestFormField> = tags_min_amount.iter()
+            .map(|v| TestFormField::new("tags", v.clone()).content_type(mime::TEXT_PLAIN)).collect();
+        #[rustfmt::skip]
+        let (body, headers) = create_form_data_payload_and_headers_from_fields(tag_vec);
+        let content_type_value = headers.get(CONTENT_TYPE).unwrap();
+        let config_strm = config_strm::get_test_config();
+        let token1 = config_jwt::tests::get_token(USER1_ID);
+        let data_u = UserDbTest::users(&[USER]);
+        #[rustfmt::skip]
+        let app = test::init_service(
+            App::new().configure(|config| config_put_stream_and_tags(config, config_strm.clone()))
+                .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
+                .configure(UserDbTest::cfg_user_db(data_u))
+                .configure(StreamDbTest::cfg_config_strm(config_strm))
+                .configure(StreamDbTest::cfg_stream_db(StreamDbTest::streams(&[])))
+        ).await;
+        #[rustfmt::skip]
+        let req = test::TestRequest::put().uri("/api/streams/1")
+            .insert_header(StreamCtrlTest::header_auth(&token1))
+            .insert_header((CONTENT_TYPE, content_type_value))
+            .set_payload(body).to_request();
+
+        let resp: dev::ServiceResponse = test::call_service(&app, req).await;
+        assert_eq!(resp.status(), StatusCode::EXPECTATION_FAILED); // 417
+        #[rustfmt::skip]
+        assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
+        let body = body::to_bytes(resp.into_body()).await.unwrap();
+        let app_err_vec: Vec<ApiError> = from_slice(&body).expect(MSG_FAILED_DESER);
+        assert_eq!(exp_err_vec, app_err_vec);
+    }
+    #[actix_web::test]
+    async fn test_put_stream_and_tags_tags_max_amount() {
+        let tags_max_amount = StreamMock::tag_names_max();
+        if tags_max_amount.len() == 0 {
+            return;
+        }
+        #[rustfmt::skip]
+        let exp_err_vec = ApiError::validations(vec![
+            stream_models::validate_tags(&tags_max_amount).err().unwrap()
+        ]);
+        #[rustfmt::skip]
+        let tag_vec: Vec<TestFormField> = tags_max_amount.iter()
+            .map(|v| TestFormField::new("tags", v.clone()).content_type(mime::TEXT_PLAIN)).collect();
+        #[rustfmt::skip]
+        let (body, headers) = create_form_data_payload_and_headers_from_fields(tag_vec);
+        let content_type_value = headers.get(CONTENT_TYPE).unwrap();
+        let config_strm = config_strm::get_test_config();
+        let token1 = config_jwt::tests::get_token(USER1_ID);
+        let data_u = UserDbTest::users(&[USER]);
+        #[rustfmt::skip]
+        let app = test::init_service(
+            App::new().configure(|config| config_put_stream_and_tags(config, config_strm.clone()))
+                .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
+                .configure(UserDbTest::cfg_user_db(data_u))
+                .configure(StreamDbTest::cfg_config_strm(config_strm))
+                .configure(StreamDbTest::cfg_stream_db(StreamDbTest::streams(&[])))
+        ).await;
+        #[rustfmt::skip]
+        let req = test::TestRequest::put().uri("/api/streams/1")
+            .insert_header(StreamCtrlTest::header_auth(&token1))
+            .insert_header((CONTENT_TYPE, content_type_value))
+            .set_payload(body).to_request();
+
+        let resp: dev::ServiceResponse = test::call_service(&app, req).await;
+        assert_eq!(resp.status(), StatusCode::EXPECTATION_FAILED); // 417
+        #[rustfmt::skip]
+        assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
+        let body = body::to_bytes(resp.into_body()).await.unwrap();
+        let app_err_vec: Vec<ApiError> = from_slice(&body).expect(MSG_FAILED_DESER);
+        assert_eq!(exp_err_vec, app_err_vec);
+    }
+    #[actix_web::test]
+    async fn test_put_stream_and_tags_tag_name_min() {
+        let tags_name_min: Vec<String> = StreamMock::tag_names_min().into_iter().chain([StreamMock::tag_name_min()]).collect();
+        #[rustfmt::skip]
+        let exp_err_vec = ApiError::validations(vec![
+            stream_models::validate_tags(&tags_name_min).err().unwrap(),
+        ]);
+        #[rustfmt::skip]
+        let tag_vec: Vec<TestFormField> = tags_name_min.iter()
+            .map(|v| TestFormField::new("tags", v.clone()).content_type(mime::TEXT_PLAIN)).collect();
+
+        let (body, headers) = create_form_data_payload_and_headers_from_fields(tag_vec);
+        let content_type_value = headers.get(CONTENT_TYPE).unwrap();
+        let config_strm = config_strm::get_test_config();
+        let token1 = config_jwt::tests::get_token(USER1_ID);
+        let data_u = UserDbTest::users(&[USER]);
+        #[rustfmt::skip]
+        let app = test::init_service(
+            App::new().configure(|config| config_put_stream_and_tags(config, config_strm.clone()))
+                .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
+                .configure(UserDbTest::cfg_user_db(data_u))
+                .configure(StreamDbTest::cfg_config_strm(config_strm))
+                .configure(StreamDbTest::cfg_stream_db(StreamDbTest::streams(&[])))
+        ).await;
+        #[rustfmt::skip]
+        let req = test::TestRequest::put().uri("/api/streams/1")
+            .insert_header(StreamCtrlTest::header_auth(&token1))
+            .insert_header((CONTENT_TYPE, content_type_value))
+            .set_payload(body).to_request();
+
+        let resp: dev::ServiceResponse = test::call_service(&app, req).await;
+        assert_eq!(resp.status(), StatusCode::EXPECTATION_FAILED); // 417
+        #[rustfmt::skip]
+        assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
+        let body = body::to_bytes(resp.into_body()).await.unwrap();
+        let app_err_vec: Vec<ApiError> = from_slice(&body).expect(MSG_FAILED_DESER);
+        assert_eq!(exp_err_vec, app_err_vec);
+    }
+    #[actix_web::test]
+    async fn test_put_stream_and_tags_tag_name_max() {
+        let tags_name_min: Vec<String> = StreamMock::tag_names_min().into_iter().chain([StreamMock::tag_name_max()]).collect();
+        #[rustfmt::skip]
+        let exp_err_vec = ApiError::validations(vec![
+            stream_models::validate_tags(&tags_name_min).err().unwrap(),
+        ]);
+        #[rustfmt::skip]
+        let tag_vec: Vec<TestFormField> = tags_name_min.iter()
+            .map(|v| TestFormField::new("tags", v.clone()).content_type(mime::TEXT_PLAIN)).collect();
+
+        let (body, headers) = create_form_data_payload_and_headers_from_fields(tag_vec);
+        let content_type_value = headers.get(CONTENT_TYPE).unwrap();
+        let config_strm = config_strm::get_test_config();
+        let token1 = config_jwt::tests::get_token(USER1_ID);
+        let data_u = UserDbTest::users(&[USER]);
+        #[rustfmt::skip]
+        let app = test::init_service(
+            App::new().configure(|config| config_put_stream_and_tags(config, config_strm.clone()))
+                .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
+                .configure(UserDbTest::cfg_user_db(data_u))
+                .configure(StreamDbTest::cfg_config_strm(config_strm))
+                .configure(StreamDbTest::cfg_stream_db(StreamDbTest::streams(&[])))
+        ).await;
+        #[rustfmt::skip]
+        let req = test::TestRequest::put().uri("/api/streams/1")
+            .insert_header(StreamCtrlTest::header_auth(&token1))
+            .insert_header((CONTENT_TYPE, content_type_value))
+            .set_payload(body).to_request();
+
+        let resp: dev::ServiceResponse = test::call_service(&app, req).await;
+        assert_eq!(resp.status(), StatusCode::EXPECTATION_FAILED); // 417
+        #[rustfmt::skip]
+        assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
+        let body = body::to_bytes(resp.into_body()).await.unwrap();
+        let app_err_vec: Vec<ApiError> = from_slice(&body).expect(MSG_FAILED_DESER);
+        assert_eq!(exp_err_vec, app_err_vec);
+    }
+    #[actix_web::test]
+    async fn test_put_stream_and_tags_file_too_large() {
+        let buf_png = png_files::get_buf_png(2);
+        #[rustfmt::skip]
+        let (body, headers) = create_form_data_payload_and_headers_from_fields([
+            TestFormField::new("logofile", buf_png).filename("file_too_large").content_type(mime::IMAGE_PNG),
+        ]);
+        let content_type_value = headers.get(CONTENT_TYPE).unwrap();
+        let mut config_strm = config_strm::get_test_config();
+        config_strm.strm_logo_max_size = 160;
+        let strm_logo_max_size = config_strm.strm_logo_max_size;
+        let token1 = config_jwt::tests::get_token(USER1_ID);
+        let data_u = UserDbTest::users(&[USER]);
+        #[rustfmt::skip]
+        let app = test::init_service(
+            App::new().configure(|config| config_put_stream_and_tags(config, config_strm.clone()))
+                .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
+                .configure(UserDbTest::cfg_user_db(data_u))
+                .configure(StreamDbTest::cfg_config_strm(config_strm))
+                .configure(StreamDbTest::cfg_stream_db(StreamDbTest::streams(&[])))
+        ).await;
+        #[rustfmt::skip]
+        let req = test::TestRequest::put().uri("/api/streams/1")
+            .insert_header(StreamCtrlTest::header_auth(&token1))
+            .insert_header((CONTENT_TYPE, content_type_value))
+            .set_payload(body).to_request();
+
+        let resp: dev::ServiceResponse = test::call_service(&app, req).await;
+        assert_eq!(resp.status(), StatusCode::PAYLOAD_TOO_LARGE); // 413
+        #[rustfmt::skip]
+        assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
+        let body = body::to_bytes(resp.into_body()).await.unwrap();
+        let app_err: ApiError = from_slice(&body).expect(MSG_FAILED_DESER);
+        assert_eq!(app_err.status, StatusCode::PAYLOAD_TOO_LARGE.as_u16());
+        assert_eq!(app_err.message, err::MSG_FILE_TOO_LARGE);
+        #[rustfmt::skip]
+        let json = json!({ "maxFileSize": strm_logo_max_size });
+        assert_eq!(*app_err.params.get("invalidFileSize").unwrap(), json);
+    }
+    #[actix_web::test]
+    async fn test_put_stream_and_tags_invalid_file_type() {
+        let buf_png = png_files::get_buf_png(1);
+        #[rustfmt::skip]
+        let (body, headers) = create_form_data_payload_and_headers_from_fields([
+            TestFormField::new("logofile", buf_png).filename("invalid_file_type").content_type(mime::IMAGE_BMP),
+        ]);
+        let content_type_value = headers.get(CONTENT_TYPE).unwrap();
+        let config_strm = config_strm::get_test_config();
+        let valid_file_types: Vec<String> = config_strm.strm_logo_valid_types.clone();
+        let token1 = config_jwt::tests::get_token(USER1_ID);
+        let data_u = UserDbTest::users(&[USER]);
+        #[rustfmt::skip]
+        let app = test::init_service(
+            App::new().configure(|config| config_put_stream_and_tags(config, config_strm.clone()))
+                .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
+                .configure(UserDbTest::cfg_user_db(data_u))
+                .configure(StreamDbTest::cfg_config_strm(config_strm))
+                .configure(StreamDbTest::cfg_stream_db(StreamDbTest::streams(&[])))
+        ).await;
+        #[rustfmt::skip]
+        let req = test::TestRequest::put().uri("/api/streams/1")
+            .insert_header(StreamCtrlTest::header_auth(&token1))
+            .insert_header((CONTENT_TYPE, content_type_value))
+            .set_payload(body).to_request();
+
+        let resp: dev::ServiceResponse = test::call_service(&app, req).await;
         assert_eq!(resp.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE); // 415
         #[rustfmt::skip]
         assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
         let body = body::to_bytes(resp.into_body()).await.unwrap();
-        let app_err: ApiError = serde_json::from_slice(&body).expect(MSG_FAILED_DESER);
+        let app_err: ApiError = from_slice(&body).expect(MSG_FAILED_DESER);
         assert_eq!(app_err.status, StatusCode::UNSUPPORTED_MEDIA_TYPE.as_u16());
         assert_eq!(app_err.message, err::MSG_INVALID_FILE_TYPE);
         #[rustfmt::skip]
-        let json = serde_json::json!({ "actualFileType": "image/bmp", "validFileType": &valid_file_types.join(",") });
+        let json = json!({ "actualFileType": "image/bmp", "validFileType": &valid_file_types.join(",") });
         assert_eq!(*app_err.params.get("invalidFileType").unwrap(), json);
     }
     #[actix_web::test]
     async fn test_put_stream_and_tags_non_existent_id() {
+        let title = StreamMock::title_enough();
         #[rustfmt::skip]
-        let (header, body) = MultiPartFormDataBuilder::new()
-            .with_text("title", format!("{}a", StreamMock::title_min()))
-            .build();
-
+        let (body, headers) = create_form_data_payload_and_headers_from_fields([
+            TestFormField::new("title", title).content_type(mime::TEXT_PLAIN),
+        ]);
+        let content_type_value = headers.get(CONTENT_TYPE).unwrap();
+        let config_strm = config_strm::get_test_config();
         let token1 = config_jwt::tests::get_token(USER1_ID);
         let data_u = UserDbTest::users(&[USER]);
         let streams = StreamDbTest::streams(&[USER1]);
         let stream_id = streams.get(0).unwrap().id.clone();
         #[rustfmt::skip]
         let app = test::init_service(
-            App::new().service(put_stream_and_tags)
+            App::new().configure(|config| config_put_stream_and_tags(config, config_strm.clone()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
-                .configure(StreamDbTest::cfg_config_strm(config_strm::get_test_config()))
+                .configure(StreamDbTest::cfg_config_strm(config_strm))
                 .configure(StreamDbTest::cfg_stream_db(streams))
         ).await;
         #[rustfmt::skip]
-        let req = test::TestRequest::put().uri(&format!("/api/streams/{}", stream_id + 1))
+        let req = test::TestRequest::put()
+            .uri(&format!("/api/streams/{}", stream_id + 1))
             .insert_header(StreamCtrlTest::header_auth(&token1))
-            .insert_header(header).set_payload(body).to_request();
+            .insert_header((CONTENT_TYPE, content_type_value))
+            .set_payload(body).to_request();
 
         let resp: dev::ServiceResponse = test::call_service(&app, req).await;
         assert_eq!(resp.status(), StatusCode::NO_CONTENT); // 204
     }
     #[actix_web::test]
     async fn test_put_stream_and_tags_another_user() {
+        let title = StreamMock::title_enough();
         #[rustfmt::skip]
-        let (header, body) = MultiPartFormDataBuilder::new()
-            .with_text("title", format!("{}a", StreamMock::title_min()))
-            .build();
-
+        let (body, headers) = create_form_data_payload_and_headers_from_fields([
+            TestFormField::new("title", title).content_type(mime::TEXT_PLAIN),
+        ]);
+        let content_type_value = headers.get(CONTENT_TYPE).unwrap();
+        let config_strm = config_strm::get_test_config();
         let token1 = config_jwt::tests::get_token(USER1_ID);
         let data_u = UserDbTest::users(&[USER, USER]);
         let streams = StreamDbTest::streams(&[USER1, USER2]);
         let stream2_id = streams.get(1).unwrap().id.clone();
         #[rustfmt::skip]
         let app = test::init_service(
-            App::new().service(put_stream_and_tags)
+            App::new().configure(|config| config_put_stream_and_tags(config, config_strm.clone()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
-                .configure(StreamDbTest::cfg_config_strm(config_strm::get_test_config()))
+                .configure(StreamDbTest::cfg_config_strm(config_strm))
                 .configure(StreamDbTest::cfg_stream_db(streams))
         ).await;
         #[rustfmt::skip]
         let req = test::TestRequest::put().uri(&format!("/api/streams/{}", stream2_id))
             .insert_header(StreamCtrlTest::header_auth(&token1))
-            .insert_header(header).set_payload(body).to_request();
+            .insert_header((CONTENT_TYPE, content_type_value))
+            .set_payload(body).to_request();
 
         let resp: dev::ServiceResponse = test::call_service(&app, req).await;
         assert_eq!(resp.status(), StatusCode::NO_CONTENT); // 204
     }
     #[actix_web::test]
     async fn test_put_stream_and_tags_another_user_by_admin() {
-        let new_title = format!("{}b", StreamMock::title_min());
+        let title = format!("{}b", StreamMock::title_min());
         #[rustfmt::skip]
-        let (header, body) = MultiPartFormDataBuilder::new()
-            .with_text("title", &new_title)
-            .build();
-
+        let (body, headers) = create_form_data_payload_and_headers_from_fields([
+            TestFormField::new("title", title).content_type(mime::TEXT_PLAIN),
+        ]);
+        let content_type_value = headers.get(CONTENT_TYPE).unwrap();
+        let config_strm = config_strm::get_test_config();
         let token1 = config_jwt::tests::get_token(USER1_ID);
         let data_u = UserDbTest::users(&[ADMIN, USER]);
         let streams = StreamDbTest::streams(&[USER1, USER2]);
         let stream2 = streams.get(1).unwrap().clone();
         let app = test::init_service(
             App::new()
-                .service(put_stream_and_tags)
+                .configure(|config| config_put_stream_and_tags(config, config_strm.clone()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
-                .configure(StreamDbTest::cfg_config_strm(config_strm::get_test_config()))
+                .configure(StreamDbTest::cfg_config_strm(config_strm))
                 .configure(StreamDbTest::cfg_stream_db(streams)),
         )
         .await;
         #[rustfmt::skip]
         let req = test::TestRequest::put().uri(&format!("/api/streams/{}", stream2.id))
             .insert_header(StreamCtrlTest::header_auth(&token1))
-            .insert_header(header).set_payload(body).to_request();
+            .insert_header((CONTENT_TYPE, content_type_value))
+            .set_payload(body).to_request();
 
         let resp: dev::ServiceResponse = test::call_service(&app, req).await;
         assert_eq!(resp.status(), StatusCode::NO_CONTENT); // 204
     }
     #[actix_web::test]
     async fn test_put_stream_and_tags_valid_data_without_file() {
-        let token1 = config_jwt::tests::get_token(USER1_ID);
         let data_u = UserDbTest::users(&[USER]);
         let streams = StreamDbTest::streams(&[USER1]);
         let stream = streams.get(0).unwrap().clone();
-
         let user_id = stream.user_id;
-        let title_s = format!("{}_a", stream.title.clone());
-        let descript_s = format!("{}_a", stream.descript.clone());
+        let title = format!("{}_a", stream.title.clone());
+        let descript = format!("{}_a", stream.descript.clone());
         let logo = stream.logo.clone();
         let starttime = stream.starttime.clone() + Duration::days(1);
         let starttime_s = starttime.to_rfc3339_opts(SecondsFormat::Millis, true);
-        let source_s = format!("{}_a", stream.source.to_string());
+        let source = format!("{}_a", stream.source.to_string());
         let tags: Vec<String> = stream.tags.clone().iter().map(|v| format!("{}_a", v)).collect();
-        let tags_s = serde_json::to_string(&tags).unwrap();
         #[rustfmt::skip]
-        let (header, body) = MultiPartFormDataBuilder::new()
-            .with_text("title", title_s.clone())
-            .with_text("descript", descript_s.clone())
-            .with_text("starttime", starttime_s.clone())
-            .with_text("source", source_s.clone())
-            .with_text("tags", tags_s.clone())
-            .build();
+        let tag_vec: Vec<TestFormField> = tags.iter()
+            .map(|v| TestFormField::new("tags", v.clone()).content_type(mime::TEXT_PLAIN)).collect();
+        #[rustfmt::skip]
+        let form_fields: Vec<TestFormField> = [
+            TestFormField::new("title", title.clone()).content_type(mime::TEXT_PLAIN),
+            TestFormField::new("descript", descript.clone()).content_type(mime::TEXT_PLAIN),
+            TestFormField::new("starttime", starttime_s.clone()).content_type(mime::TEXT_PLAIN),
+            TestFormField::new("source", source.clone()).content_type(mime::TEXT_PLAIN),
+            ].into_iter().chain(tag_vec).collect();
 
+        let (body, headers) = create_form_data_payload_and_headers_from_fields(form_fields);
+        let content_type_value = headers.get(CONTENT_TYPE).unwrap();
+        let config_strm = config_strm::get_test_config();
+        let token1 = config_jwt::tests::get_token(USER1_ID);
         #[rustfmt::skip]
         let app = test::init_service(
-            App::new().service(put_stream_and_tags)
+            App::new().configure(|config| config_put_stream_and_tags(config, config_strm.clone()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
-                .configure(StreamDbTest::cfg_config_strm(config_strm::get_test_config()))
+                .configure(StreamDbTest::cfg_config_strm(config_strm))
                 .configure(StreamDbTest::cfg_stream_db(streams))
         ).await;
         #[rustfmt::skip]
         let req = test::TestRequest::put().uri(&format!("/api/streams/{}", stream.id))
             .insert_header(StreamCtrlTest::header_auth(&token1))
-            .insert_header(header).set_payload(body).to_request();
+            .insert_header((CONTENT_TYPE, content_type_value))
+            .set_payload(body).to_request();
 
         let resp: dev::ServiceResponse = test::call_service(&app, req).await;
         assert_eq!(resp.status(), StatusCode::OK); // 200
         #[rustfmt::skip]
         assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
         let body = body::to_bytes(resp.into_body()).await.unwrap();
-        let stream_dto_res: StreamAndTagsDto = serde_json::from_slice(&body).expect(MSG_FAILED_DESER);
+        let stream_dto_res: StreamAndTagsDto = from_slice(&body).expect(MSG_FAILED_DESER);
 
         assert_eq!(stream_dto_res.id, stream.id);
         assert_eq!(stream_dto_res.user_id, user_id);
-        assert_eq!(stream_dto_res.title, title_s);
-        assert_eq!(stream_dto_res.descript, descript_s);
+        assert_eq!(stream_dto_res.title, title);
+        assert_eq!(stream_dto_res.descript, descript);
         assert_eq!(stream_dto_res.logo, logo);
         #[rustfmt::skip]
         assert_eq!(stream_dto_res.starttime.to_rfc3339_opts(SecondsFormat::Millis, true), starttime_s);
@@ -767,7 +654,7 @@ mod tests {
         assert_eq!(stream_dto_res.state, stream.state);
         assert_eq!(stream_dto_res.started, stream.started);
         assert_eq!(stream_dto_res.stopped, stream.stopped);
-        assert_eq!(stream_dto_res.source, source_s);
+        assert_eq!(stream_dto_res.source, source);
         assert_eq!(stream_dto_res.tags, tags);
         // DateTime.to_rfc3339_opts(SecondsFormat::Millis, true) => "2018-01-26T18:30:09.113Z"
         // DateTime.to_rfc3339_opts(SecondsFormat::Secs, true)   => "2018-01-26T18:30:09Z"
@@ -780,24 +667,22 @@ mod tests {
     }
     #[actix_web::test]
     async fn test_put_stream_and_tags_a_with_old0_new1() {
-        let name1_file = "test_put_stream_a_with_old0_new1.png";
-        let path_name1_file = format!("./{}", name1_file);
-        png_files::save_file_png(&path_name1_file, 1).unwrap();
-
+        let buf_png = png_files::get_buf_png(1);
         #[rustfmt::skip]
-        let (header, body) = MultiPartFormDataBuilder::new()
-            .with_file(path_name1_file.clone(), "logofile", "image/png", name1_file)
-            .build();
+        let (body, headers) = create_form_data_payload_and_headers_from_fields([
+            TestFormField::new("logofile", buf_png).filename("file_old0_new1.png").content_type(mime::IMAGE_PNG),
+        ]);
+        let content_type_value = headers.get(CONTENT_TYPE).unwrap();
+        let config_strm = config_strm::get_test_config();
         let token1 = config_jwt::tests::get_token(USER1_ID);
         let data_u = UserDbTest::users(&[USER]);
         let user1_id = data_u.0.get(0).unwrap().id;
         let streams = StreamDbTest::streams(&[USER1]);
         let stream_id = streams.get(0).unwrap().id.clone();
-        let config_strm = config_strm::get_test_config();
         let strm_logo_files_dir = config_strm.strm_logo_files_dir.clone();
         #[rustfmt::skip]
         let app = test::init_service(
-            App::new().service(put_stream_and_tags)
+            App::new().configure(|config| config_put_stream_and_tags(config, config_strm.clone()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(StreamDbTest::cfg_config_strm(config_strm))
@@ -806,16 +691,16 @@ mod tests {
         #[rustfmt::skip]
         let req = test::TestRequest::put().uri(&format!("/api/streams/{}", stream_id))
             .insert_header(StreamCtrlTest::header_auth(&token1))
-            .insert_header(header).set_payload(body).to_request();
+            .insert_header((CONTENT_TYPE, content_type_value))
+            .set_payload(body).to_request();
 
         let resp: dev::ServiceResponse = test::call_service(&app, req).await;
-        let _ = fs::remove_file(&path_name1_file);
         assert_eq!(resp.status(), StatusCode::OK); // 200
         let now = Utc::now();
         #[rustfmt::skip]
             assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
         let body = body::to_bytes(resp.into_body()).await.unwrap();
-        let stream_dto_res: StreamAndTagsDto = serde_json::from_slice(&body).expect(MSG_FAILED_DESER);
+        let stream_dto_res: StreamAndTagsDto = from_slice(&body).expect(MSG_FAILED_DESER);
         let stream_dto_res_img = stream_dto_res.logo.unwrap_or("".to_string());
         let img_name_full_path = stream_dto_res_img.replacen(consts::ALIAS_LOGO_FILES_DIR, &strm_logo_files_dir, 1);
         let is_exists_img_new = path::Path::new(&img_name_full_path).exists();
@@ -838,21 +723,18 @@ mod tests {
     }
     #[actix_web::test]
     async fn test_put_stream_and_tags_b_with_old0_new1_convert() {
-        let name1_file = "test_put_stream_b_with_old0_new1_convert.png";
-        let path_name1_file = format!("./{}", name1_file);
-        png_files::save_file_png(&path_name1_file, 3).unwrap();
-
+        let buf_png = png_files::get_buf_png(3);
         #[rustfmt::skip]
-        let (header, body) = MultiPartFormDataBuilder::new()
-            .with_file(path_name1_file.clone(), "logofile", "image/png", name1_file)
-            .build();
+        let (body, headers) = create_form_data_payload_and_headers_from_fields([
+            TestFormField::new("logofile", buf_png).filename("file_convert").content_type(mime::IMAGE_PNG),
+        ]);
+        let content_type_value = headers.get(CONTENT_TYPE).unwrap();
+        let mut config_strm = config_strm::get_test_config();
         let token1 = config_jwt::tests::get_token(USER1_ID);
         let data_u = UserDbTest::users(&[USER]);
         let user1_id = data_u.0.get(0).unwrap().id;
         let streams = StreamDbTest::streams(&[USER1]);
         let stream_id = streams.get(0).unwrap().id.clone();
-
-        let mut config_strm = config_strm::get_test_config();
         let file_ext = "jpeg".to_string();
         config_strm.strm_logo_ext = Some(file_ext.clone());
         config_strm.strm_logo_max_width = 18;
@@ -860,7 +742,7 @@ mod tests {
         let strm_logo_files_dir = config_strm.strm_logo_files_dir.clone();
         #[rustfmt::skip]
         let app = test::init_service(
-            App::new().service(put_stream_and_tags)
+            App::new().configure(|config| config_put_stream_and_tags(config, config_strm.clone()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(StreamDbTest::cfg_config_strm(config_strm))
@@ -869,16 +751,16 @@ mod tests {
         #[rustfmt::skip]
             let req = test::TestRequest::put().uri(&format!("/api/streams/{}", stream_id))
                 .insert_header(StreamCtrlTest::header_auth(&token1))
-                .insert_header(header).set_payload(body).to_request();
+                .insert_header((CONTENT_TYPE, content_type_value))
+                .set_payload(body).to_request();
 
         let resp: dev::ServiceResponse = test::call_service(&app, req).await;
-        let _ = fs::remove_file(&path_name1_file);
         assert_eq!(resp.status(), StatusCode::OK); // 200
         let now = Utc::now();
         #[rustfmt::skip]
             assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
         let body = body::to_bytes(resp.into_body()).await.unwrap();
-        let stream_dto_res: StreamAndTagsDto = serde_json::from_slice(&body).expect(MSG_FAILED_DESER);
+        let stream_dto_res: StreamAndTagsDto = from_slice(&body).expect(MSG_FAILED_DESER);
         let stream_dto_res_img = stream_dto_res.logo.unwrap_or("".to_string());
         let img_name_full_path = stream_dto_res_img.replacen(consts::ALIAS_LOGO_FILES_DIR, &strm_logo_files_dir, 1);
         let path = path::Path::new(&img_name_full_path);
@@ -904,21 +786,19 @@ mod tests {
     }
     #[actix_web::test]
     async fn test_put_stream_and_tags_c_with_old1_new1() {
-        let strm_logo_files_dir = config_strm::get_test_config().strm_logo_files_dir;
+        let config_strm = config_strm::get_test_config();
+        let strm_logo_files_dir = config_strm.strm_logo_files_dir.clone();
 
         let name0_file = "test_put_stream_c_with_old1_new1.png";
         let path_name0_file = format!("{}/{}", &strm_logo_files_dir, name0_file);
-        png_files::save_file_png(&(path_name0_file.clone()), 1).unwrap();
+        let buf_png: &[u8] = png_files::get_buf_png(1);
+        png_files::save_buf_png(&path_name0_file, buf_png).unwrap();
         let path_name0_alias = format!("{}/{}", consts::ALIAS_LOGO_FILES_DIR, name0_file);
-
-        let name1_file = "test_put_stream_c_with_old1_new1_new.png";
-        let path_name1_file = format!("./{}", name1_file);
-        png_files::save_file_png(&path_name1_file, 1).unwrap();
-
         #[rustfmt::skip]
-        let (header, body) = MultiPartFormDataBuilder::new()
-            .with_file(path_name1_file.clone(), "logofile", "image/png", name1_file)
-            .build();
+        let (body, headers) = create_form_data_payload_and_headers_from_fields([
+            TestFormField::new("logofile", buf_png).filename("file_old1_new1").content_type(mime::IMAGE_PNG),
+        ]);
+        let content_type_value = headers.get(CONTENT_TYPE).unwrap();
         let token1 = config_jwt::tests::get_token(USER1_ID);
         let data_u = UserDbTest::users(&[USER]);
         let user1_id = data_u.0.get(0).unwrap().id;
@@ -928,28 +808,28 @@ mod tests {
         let stream_id = stream.id;
         #[rustfmt::skip]
         let app = test::init_service(
-            App::new().service(put_stream_and_tags)
+            App::new().configure(|config| config_put_stream_and_tags(config, config_strm.clone()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
-                .configure(StreamDbTest::cfg_config_strm(config_strm::get_test_config()))
+                .configure(StreamDbTest::cfg_config_strm(config_strm))
                 .configure(StreamDbTest::cfg_stream_db(streams))
         ).await;
         #[rustfmt::skip]
         let req = test::TestRequest::put().uri(&format!("/api/streams/{}", stream_id))
             .insert_header(StreamCtrlTest::header_auth(&token1))
-            .insert_header(header).set_payload(body).to_request();
+            .insert_header((CONTENT_TYPE, content_type_value))
+            .set_payload(body).to_request();
 
         let resp: dev::ServiceResponse = test::call_service(&app, req).await;
         let is_exists_img_old = path::Path::new(&path_name0_file).exists();
         let _ = fs::remove_file(&path_name0_file);
-        let _ = fs::remove_file(&path_name1_file);
         assert_eq!(resp.status(), StatusCode::OK); // 200
         assert!(!is_exists_img_old);
         let now = Utc::now();
         #[rustfmt::skip]
-            assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
+        assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
         let body = body::to_bytes(resp.into_body()).await.unwrap();
-        let stream_dto_res: StreamAndTagsDto = serde_json::from_slice(&body).expect(MSG_FAILED_DESER);
+        let stream_dto_res: StreamAndTagsDto = from_slice(&body).expect(MSG_FAILED_DESER);
         let stream_dto_res_img = stream_dto_res.logo.unwrap_or("".to_string());
         let img_name_full_path = stream_dto_res_img.replacen(consts::ALIAS_LOGO_FILES_DIR, &strm_logo_files_dir, 1);
         let is_exists_img_new = path::Path::new(&img_name_full_path).exists();
@@ -973,17 +853,20 @@ mod tests {
     }
     #[actix_web::test]
     async fn test_put_stream_and_tags_d_with_old1_new0() {
-        let strm_logo_files_dir = config_strm::get_test_config().strm_logo_files_dir;
+        let config_strm = config_strm::get_test_config();
+        let strm_logo_files_dir = config_strm.strm_logo_files_dir.clone();
 
         let name0_file = "test_put_stream_d_with_old1_new0.png";
         let path_name0_file = format!("{}/{}", &strm_logo_files_dir, name0_file);
-        png_files::save_file_png(&path_name0_file, 1).unwrap();
+        png_files::save_buf_png(&path_name0_file, png_files::get_buf_png(1)).unwrap();
         let path_name0_alias = format!("{}/{}", consts::ALIAS_LOGO_FILES_DIR, name0_file);
 
+        let title = StreamMock::title_enough();
         #[rustfmt::skip]
-        let (header, body) = MultiPartFormDataBuilder::new()
-            .with_text("title", "title1".to_string())
-            .build();
+        let (body, headers) = create_form_data_payload_and_headers_from_fields([
+            TestFormField::new("title", title).content_type(mime::TEXT_PLAIN),
+        ]);
+        let content_type_value = headers.get(CONTENT_TYPE).unwrap();
         let token1 = config_jwt::tests::get_token(USER1_ID);
         let data_u = UserDbTest::users(&[USER]);
         let mut streams = StreamDbTest::streams(&[USER1]);
@@ -992,16 +875,17 @@ mod tests {
         let stream_id = stream.id;
         #[rustfmt::skip]
         let app = test::init_service(
-            App::new().service(put_stream_and_tags)
+            App::new().configure(|config| config_put_stream_and_tags(config, config_strm.clone()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
-                .configure(StreamDbTest::cfg_config_strm(config_strm::get_test_config()))
+                .configure(StreamDbTest::cfg_config_strm(config_strm))
                 .configure(StreamDbTest::cfg_stream_db(streams))
         ).await;
         #[rustfmt::skip]
         let req = test::TestRequest::put().uri(&format!("/api/streams/{}", stream_id))
             .insert_header(StreamCtrlTest::header_auth(&token1))
-            .insert_header(header).set_payload(body).to_request();
+            .insert_header((CONTENT_TYPE, content_type_value))
+            .set_payload(body).to_request();
 
         let resp: dev::ServiceResponse = test::call_service(&app, req).await;
         let is_exists_img_old = path::Path::new(&path_name0_file).exists();
@@ -1011,7 +895,7 @@ mod tests {
         #[rustfmt::skip]
             assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
         let body = body::to_bytes(resp.into_body()).await.unwrap();
-        let stream_dto_res: StreamAndTagsDto = serde_json::from_slice(&body).expect(MSG_FAILED_DESER);
+        let stream_dto_res: StreamAndTagsDto = from_slice(&body).expect(MSG_FAILED_DESER);
         let stream_dto_res_img = stream_dto_res.logo.unwrap_or("".to_string());
         assert!(stream_dto_res_img.len() > 0);
         assert!(stream_dto_res_img.starts_with(consts::ALIAS_LOGO_FILES_DIR));
@@ -1019,21 +903,20 @@ mod tests {
     }
     #[actix_web::test]
     async fn test_put_stream_and_tags_e_with_old1_new_size0() {
-        let strm_logo_files_dir = config_strm::get_test_config().strm_logo_files_dir;
+        let config_strm = config_strm::get_test_config();
+        let strm_logo_files_dir = config_strm.strm_logo_files_dir.clone();
 
-        let name0_file = "test_put_stream_e_with_old1_new_size0.png";
+        let name0_file = "test_put_stream_e_with_old1_new1_size0.png";
         let path_name0_file = format!("{}/{}", &strm_logo_files_dir, name0_file);
-        png_files::save_file_png(&(path_name0_file.clone()), 1).unwrap();
+        png_files::save_buf_png(&path_name0_file, png_files::get_buf_png(1)).unwrap();
         let path_name0_alias = format!("{}/{}", consts::ALIAS_LOGO_FILES_DIR, name0_file);
 
-        let name1_file = "test_put_stream_e_with_old1_new_size0_new.png";
-        let path_name1_file = format!("./{}", name1_file);
-        png_files::save_empty_file(&path_name1_file).unwrap();
-
+        let buf_png: &[u8] = &[];
         #[rustfmt::skip]
-        let (header, body) = MultiPartFormDataBuilder::new()
-            .with_file(path_name1_file.clone(), "logofile", "image/png", name1_file)
-            .build();
+        let (body, headers) = create_form_data_payload_and_headers_from_fields([
+            TestFormField::new("logofile", buf_png).filename("file_old1_empty_new").content_type(mime::IMAGE_PNG),
+        ]);
+        let content_type_value = headers.get(CONTENT_TYPE).unwrap();
         let token1 = config_jwt::tests::get_token(USER1_ID);
         let data_u = UserDbTest::users(&[USER]);
         let mut streams = StreamDbTest::streams(&[USER1]);
@@ -1042,62 +925,62 @@ mod tests {
         let stream_id = stream.id;
         #[rustfmt::skip]
         let app = test::init_service(
-            App::new().service(put_stream_and_tags)
+            App::new().configure(|config| config_put_stream_and_tags(config, config_strm.clone()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
-                .configure(StreamDbTest::cfg_config_strm(config_strm::get_test_config()))
+                .configure(StreamDbTest::cfg_config_strm(config_strm))
                 .configure(StreamDbTest::cfg_stream_db(streams))
         ).await;
         #[rustfmt::skip]
         let req = test::TestRequest::put().uri(&format!("/api/streams/{}", stream_id))
             .insert_header(StreamCtrlTest::header_auth(&token1))
-            .insert_header(header).set_payload(body).to_request();
+            .insert_header((CONTENT_TYPE, content_type_value))
+            .set_payload(body).to_request();
 
         let resp: dev::ServiceResponse = test::call_service(&app, req).await;
         let is_exists_img_old = path::Path::new(&path_name0_file).exists();
         let _ = fs::remove_file(&path_name0_file);
-        let _ = fs::remove_file(&path_name1_file);
         assert_eq!(resp.status(), StatusCode::OK); // 200
         assert!(!is_exists_img_old);
         #[rustfmt::skip]
         assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
         let body = body::to_bytes(resp.into_body()).await.unwrap();
-        let stream_dto_res: StreamAndTagsDto = serde_json::from_slice(&body).expect(MSG_FAILED_DESER);
+        let stream_dto_res: StreamAndTagsDto = from_slice(&body).expect(MSG_FAILED_DESER);
         assert!(stream_dto_res.logo.is_none());
     }
     #[actix_web::test]
     async fn test_put_stream_and_tags_f_with_old0_new_size0() {
-        let name1_file = "test_put_stream_f_with_old0_new_size0.png";
-        let path_name1_file = format!("./{}", name1_file);
-        png_files::save_empty_file(&path_name1_file).unwrap();
-
+        let buf_png: &[u8] = &[];
         #[rustfmt::skip]
-        let (header, body) = MultiPartFormDataBuilder::new()
-            .with_file(path_name1_file.clone(), "logofile", "image/png", name1_file)
-            .build();
+        let (body, headers) = create_form_data_payload_and_headers_from_fields([
+            TestFormField::new("logofile", buf_png).filename("file_old0_new1_size0").content_type(mime::IMAGE_PNG),
+        ]);
+        let content_type_value = headers.get(CONTENT_TYPE).unwrap();
+        let config_strm = config_strm::get_test_config();
         let token1 = config_jwt::tests::get_token(USER1_ID);
         let data_u = UserDbTest::users(&[USER]);
         let streams = StreamDbTest::streams(&[USER1]);
         let stream_id = streams.get(0).unwrap().id.clone();
         #[rustfmt::skip]
         let app = test::init_service(
-            App::new().service(put_stream_and_tags)
+            App::new().configure(|config| config_put_stream_and_tags(config, config_strm.clone()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
-                .configure(StreamDbTest::cfg_config_strm(config_strm::get_test_config()))
+                .configure(StreamDbTest::cfg_config_strm(config_strm))
                 .configure(StreamDbTest::cfg_stream_db(streams))
         ).await;
         #[rustfmt::skip]
         let req = test::TestRequest::put().uri(&format!("/api/streams/{}", stream_id))
             .insert_header(StreamCtrlTest::header_auth(&token1))
-            .insert_header(header).set_payload(body).to_request();
+            .insert_header((CONTENT_TYPE, content_type_value))
+            .set_payload(body).to_request();
+
         let resp: dev::ServiceResponse = test::call_service(&app, req).await;
-        let _ = fs::remove_file(&path_name1_file);
         assert_eq!(resp.status(), StatusCode::OK); // 200
         #[rustfmt::skip]
         assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
         let body = body::to_bytes(resp.into_body()).await.unwrap();
-        let stream_dto_res: StreamAndTagsDto = serde_json::from_slice(&body).expect(MSG_FAILED_DESER);
+        let stream_dto_res: StreamAndTagsDto = from_slice(&body).expect(MSG_FAILED_DESER);
         assert!(stream_dto_res.logo.is_none());
     }
 
@@ -1112,7 +995,6 @@ mod tests {
             App::new().service(put_toggle_state)
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
-                .configure(StreamDbTest::cfg_config_strm(config_strm::get_test_config()))
                 .configure(StreamDbTest::cfg_stream_db(StreamDbTest::streams(&[USER1])))
         ).await;
         #[rustfmt::skip]
@@ -1136,13 +1018,12 @@ mod tests {
             App::new().service(put_toggle_state)
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
-                .configure(StreamDbTest::cfg_config_strm(config_strm::get_test_config()))
                 .configure(StreamDbTest::cfg_stream_db(StreamDbTest::streams(&[USER1])))
         ).await;
         #[rustfmt::skip]
         let req = test::TestRequest::put().uri(&format!("/api/streams/toggle/1"))
             .insert_header(StreamCtrlTest::header_auth(&token1))
-            .set_json(serde_json::json!({}))
+            .set_json(json!({}))
             .to_request();
         let resp: dev::ServiceResponse = test::call_service(&app, req).await;
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST); // 400
@@ -1165,7 +1046,6 @@ mod tests {
             App::new().service(put_toggle_state)
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
-                .configure(StreamDbTest::cfg_config_strm(config_strm::get_test_config()))
                 .configure(StreamDbTest::cfg_stream_db(streams))
         ).await;
         #[rustfmt::skip]
@@ -1174,15 +1054,12 @@ mod tests {
             .set_json(ToggleStreamStateDto{ state: new_state })
             .to_request();
         let resp: dev::ServiceResponse = test::call_service(&app, req).await;
-        assert_eq!(resp.status(), StatusCode::RANGE_NOT_SATISFIABLE); // 416
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND); // 404
         #[rustfmt::skip]
-        assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
+        assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("text/plain; charset=utf-8"));
         let body = body::to_bytes(resp.into_body()).await.unwrap();
-        let app_err: ApiError = serde_json::from_slice(&body).expect(MSG_FAILED_DESER);
-        assert_eq!(app_err.status, StatusCode::RANGE_NOT_SATISFIABLE.as_u16());
-        #[rustfmt::skip]
-        let msg = format!("{}; `{}` - {} ({})", err::MSG_PARSING_TYPE_NOT_SUPPORTED, "id", MSG_CASTING_TO_TYPE, stream_id_bad);
-        assert_eq!(app_err.message, msg);
+        let body_str = String::from_utf8_lossy(&body);
+        assert_eq!(body_str, format!("can not parse \"{}\" to a u32", stream_id_bad));
     }
     #[actix_web::test]
     async fn test_put_toggle_state_non_existent_id() {
@@ -1196,7 +1073,6 @@ mod tests {
             App::new().service(put_toggle_state)
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
-                .configure(StreamDbTest::cfg_config_strm(config_strm::get_test_config()))
                 .configure(StreamDbTest::cfg_stream_db(streams))
         ).await;
         #[rustfmt::skip]
@@ -1220,7 +1096,6 @@ mod tests {
             App::new().service(put_toggle_state)
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
-                .configure(StreamDbTest::cfg_config_strm(config_strm::get_test_config()))
                 .configure(StreamDbTest::cfg_stream_db(streams))
         ).await;
         #[rustfmt::skip]
@@ -1233,11 +1108,11 @@ mod tests {
         #[rustfmt::skip]
         assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
         let body = body::to_bytes(resp.into_body()).await.unwrap();
-        let app_err: ApiError = serde_json::from_slice(&body).expect(MSG_FAILED_DESER);
+        let app_err: ApiError = from_slice(&body).expect(MSG_FAILED_DESER);
         assert_eq!(app_err.status, StatusCode::NOT_ACCEPTABLE.as_u16());
         assert_eq!(&app_err.message, MSG_INVALID_STREAM_STATE);
         #[rustfmt::skip]
-        let json = serde_json::json!({ "oldState": &old_state, "newState": &new_state });
+        let json = json!({ "oldState": &old_state, "newState": &new_state });
         assert_eq!(*app_err.params.get("invalidState").unwrap(), json);
     }
     #[actix_web::test]
@@ -1269,7 +1144,6 @@ mod tests {
                 App::new().service(put_toggle_state)
                     .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                     .configure(UserDbTest::cfg_user_db(data_u))
-                    .configure(StreamDbTest::cfg_config_strm(config_strm::get_test_config()))
                     .configure(StreamDbTest::cfg_stream_db(streams))
             ).await;
             #[rustfmt::skip]
@@ -1282,11 +1156,11 @@ mod tests {
             #[rustfmt::skip]
             assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
             let body = body::to_bytes(resp.into_body()).await.unwrap();
-            let app_err: ApiError = serde_json::from_slice(&body).expect(MSG_FAILED_DESER);
+            let app_err: ApiError = from_slice(&body).expect(MSG_FAILED_DESER);
             assert_eq!(app_err.status, StatusCode::NOT_ACCEPTABLE.as_u16());
             assert_eq!(&app_err.message, MSG_INVALID_STREAM_STATE);
             #[rustfmt::skip]
-            let json = serde_json::json!({ "oldState": &old_state, "newState": &new_state });
+            let json = json!({ "oldState": &old_state, "newState": &new_state });
             assert_eq!(*app_err.params.get("invalidState").unwrap(), json);
         }
     }
@@ -1312,7 +1186,6 @@ mod tests {
             App::new().service(put_toggle_state)
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
-                .configure(StreamDbTest::cfg_config_strm(config_strm::get_test_config()))
                 .configure(StreamDbTest::cfg_stream_db(streams))
         ).await;
         #[rustfmt::skip]
@@ -1325,11 +1198,10 @@ mod tests {
         #[rustfmt::skip]
         assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
         let body = body::to_bytes(resp.into_body()).await.unwrap();
-        let app_err: ApiError = serde_json::from_slice(&body).expect(MSG_FAILED_DESER);
+        let app_err: ApiError = from_slice(&body).expect(MSG_FAILED_DESER);
         assert_eq!(app_err.status, StatusCode::CONFLICT.as_u16());
         assert_eq!(&app_err.message, MSG_EXIST_IS_ACTIVE_STREAM);
-        #[rustfmt::skip]
-        let json = serde_json::json!({ "id": stream2_id, "title": &stream2_title });
+        let json = json!({ "id": stream2_id, "title": &stream2_title });
         assert_eq!(*app_err.params.get("activeStream").unwrap(), json);
     }
     #[actix_web::test]
@@ -1355,7 +1227,6 @@ mod tests {
                 App::new().service(put_toggle_state)
                     .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                     .configure(UserDbTest::cfg_user_db(data_u))
-                    .configure(StreamDbTest::cfg_config_strm(config_strm::get_test_config()))
                     .configure(StreamDbTest::cfg_stream_db(streams))
             ).await;
             #[rustfmt::skip]
@@ -1368,7 +1239,7 @@ mod tests {
             #[rustfmt::skip]
             assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
             let body = body::to_bytes(resp.into_body()).await.unwrap();
-            let stream_dto_res: StreamAndTagsDto = serde_json::from_slice(&body).expect(MSG_FAILED_DESER);
+            let stream_dto_res: StreamAndTagsDto = from_slice(&body).expect(MSG_FAILED_DESER);
             assert_eq!(stream_dto_res.id, stream_id);
             assert_eq!(stream_dto_res.user_id, stream_user_id);
             assert_eq!(stream_dto_res.state, new_state);
