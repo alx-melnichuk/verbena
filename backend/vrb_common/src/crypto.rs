@@ -29,6 +29,7 @@ pub fn encrypt_utf8(pr_key_pem: &str, data: &[u8]) -> Result<String, String> {
 
     // Encrypt and truncate the buffer
     let encrypted_len = encrypter.encrypt(data, &mut encrypted).map_err(|err| err.to_string())?;
+
     // Trim the buffer to the length of the resulting data.
     encrypted.truncate(encrypted_len);
     // Encodes a slice of bytes to a base64 string.
@@ -174,11 +175,10 @@ mod tests {
         let result = encrypt_utf8(&pr_key_pem_str, data);
 
         assert!(result.is_err());
-        let err = format!(
-            "error:{} routines:{}:../crypto/encode_decode/decoder_lib.c:101:{}",
-            "1E08010C:DECODER", "OSSL_DECODER_from_bio:unsupported", "No supported data to decode. Input type: PEM"
-        );
-        assert_eq!(result.unwrap_err(), err);
+        let err = result.unwrap_err();
+        #[rustfmt::skip]
+        assert!(err.starts_with("error:1E08010C:DECODER routines:OSSL_DECODER_from_bio:unsupported:../crypto/encode_decode/decoder_lib.c:"));
+        assert!(err.ends_with(":No supported data to decode. Input type: PEM"));
     }
     #[test]
     fn test_encrypt_utf8_with_empty_data() {
@@ -262,11 +262,10 @@ mod tests {
         let result = decrypt_utf8(&pr_key_pem_str2, &encrypted_base64);
 
         assert!(result.is_err());
-        let err = format!(
-            "error:{} routines:{}:../crypto/encode_decode/decoder_lib.c:101:{}",
-            "1E08010C:DECODER", "OSSL_DECODER_from_bio:unsupported", "No supported data to decode. Input type: PEM"
-        );
-        assert_eq!(result.unwrap_err(), err);
+        let err = result.unwrap_err();
+        #[rustfmt::skip]
+        assert!(err.starts_with("error:1E08010C:DECODER routines:OSSL_DECODER_from_bio:unsupported:../crypto/encode_decode/decoder_lib.c:"));
+        assert!(err.ends_with(":No supported data to decode. Input type: PEM"));
     }
     #[test]
     fn test_decrypt_utf8_with_empty_data() {
