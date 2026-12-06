@@ -25,4 +25,3 @@ rand = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 vrb_common = { workspace = true }
-
