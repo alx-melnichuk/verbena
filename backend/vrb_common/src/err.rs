@@ -59,7 +59,7 @@ pub const MSG_STREAM_NOT_ACTIVE: &str = "stream_not_active";
 pub const MSG_JSON_WEB_TOKEN_ENCODE: &str = "json_web_token_encode";
 
 // 413 Content too large - File size exceeds max.
-pub const MSG_INVALID_FILE_SIZE: &str = "invalid_file_size";
+pub const MSG_FILE_TOO_LARGE: &str = "file_too_large";
 
 // 415 Unsupported Media Type - Uploading Image Files. Mime file type is not valid.
 pub const MSG_INVALID_FILE_TYPE: &str = "invalid_file_type";
