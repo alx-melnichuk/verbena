@@ -31,23 +31,20 @@ use crate::{user_db::impls::UserDbApp, user_registr_db::impls::UserRegistrDbApp}
 #[cfg(all(test, feature = "mockdata"))]
 use crate::{user_db::tests::UserDbApp, user_registr_db::tests::UserRegistrDbApp};
 
-const PASSWORD1: &str = "$argon2id$v=19$m=19456,t=2,p=1$sUU7bgDw7XH4z8SzvgXjkA$izpWfsHPJeXEhD90cRxxR/no7gyRz/DiANxe5Ckt53I";
 const TOKEN1: &str = "6lqN0k3-SB_OXGzOJYUr2GwYwAEmlJWFMpOwiYrT04_WQMRQs3PAlb7WHFExilHzFrbNSTsdGzmBzFMwFD2rVXgiQtoK4fON634zV9rjMswSd7FW7eHh3PmoVxUVtID1j6TWck_wJy0TdO2rcnLZIfu2jbMzk6myQCl_5u05Ii9YvtXOI8-a0fhMRveIcM8udUGatXT5HRnGAzjDQuhDZ-94DonA0rvn2DK3D9h-baU=";
 const TOKEN2: &str = "6lqN0k3-SB_OXGzOJYUr2GwYwAEmlJWFMpOwiYrT04_WQMRQs3PAlb7WHFExilHzFrbNSTsdGzmBzFMwFD2rVXgiQtoK4fON634zV9rjMsycrLJ_eCAP5d_zV7JldChywcL8qi90BT67-GoisEs_KWGhtNs9oiue3cB346cD91M3KfKmEyQ9NxroZrj9YURVr5rKJbuB5mnNJK7yc_zzHXvkQq5qmaCtp3jv93C8aaM=";
 const TOKEN3: &str = "6lqN0k3-SB_OXGzOJYUr2GwYwAEmlJWFMpOwiYrT04_WQMRQs3PAlb7WHFExilHzgDSlSV4w1nQNpFT5PnamCv-tKrU2MGSdsQIRwPvTCIgvQqsScZb5j_zt2FQSG_C7kWfYtj1NcvEfC9Ze7Psl27Mua_cE909J-v8FutvVk3l5fLT3WxQL5yh0dZ2KpZ7YXDM17UYROGhzfHO1cC7rB6qF4zArCyCSmywTZ4ssUlI=";
 
-pub fn configure() -> impl FnOnce(&mut web::ServiceConfig) {
-    |config: &mut web::ServiceConfig| {
-        config
-            // GET /api/users_uniqueness
-            .service(users_uniqueness)
-            // POST /api/login
-            .service(login)
-            // POST /api/logout
-            .service(logout)
-            // POST /api/token
-            .service(update_token);
-    }
+pub fn configure(config: &mut web::ServiceConfig) {
+    config
+        // GET /api/users_uniqueness
+        .service(users_uniqueness)
+        // POST /api/login
+        .service(login)
+        // POST /api/logout
+        .service(logout)
+        // POST /api/token
+        .service(update_token);
 }
 
 // ** Section: users_uniqueness **
@@ -180,7 +177,7 @@ fn get_login_user_profile() -> LoginUserProfileDto {
 #[utoipa::path(
     request_body(content = LoginDto,
         description = "Credentials to log in to your account `LoginDto`",
-        example = json!(LoginDto { nickname: "james_miller".to_owned(), password: PASSWORD1.to_owned() })
+        example = json!(LoginDto { nickname: "james_miller".to_owned(), password: "password".to_owned() })
     ),
     responses(
         ( status = 200, description = "The current user's profile and the open session token.",
