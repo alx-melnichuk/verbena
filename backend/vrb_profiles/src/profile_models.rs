@@ -1,4 +1,4 @@
-use std::{convert::From, str::FromStr};
+use std::convert::From;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -11,16 +11,6 @@ use vrb_common::{
     validators::{ValidationChecks, ValidationError, Validator},
 };
 use vrb_db::enm_user_role::UserRole;
-
-// #
-pub fn validate_nickname_or_email(value: &str) -> Result<(), ValidationError> {
-    if value.contains("@") {
-        user_models::validate_email(&value).map_err(|err| err)?;
-    } else {
-        user_models::validate_nickname(&value).map_err(|err| err)?;
-    }
-    Ok(())
-}
 
 // * * * * Section: models for "ProfileOrm". * * * *
 
@@ -245,7 +235,7 @@ pub struct ModifyUserProfileDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email: Option<String>, // min_len=5,max_len=254,"email:email_type"
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub role: Option<String>,
+    pub role: Option<UserRole>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub descript: Option<String>, // min_len=2,max_len=2048 default ""
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -253,7 +243,7 @@ pub struct ModifyUserProfileDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locale: Option<String>, // min_len=2,max_len=32 default "default"
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub settings: Option<String>,
+    pub settings: Option<Value>, // Json max_len=1KB
 }
 
 impl ModifyUserProfileDto {
@@ -273,9 +263,6 @@ impl Validator for ModifyUserProfileDto {
         if let Some(value) = &self.email {
             errors.push(user_models::validate_email(value).err());
         }
-        if let Some(value) = &self.role {
-            errors.push(user_models::validate_role(value).err());
-        }
         if let Some(value) = &self.descript {
             if value.len() > 0 {
                 // If the string is empty, the DB will assign NULL.
@@ -292,12 +279,6 @@ impl Validator for ModifyUserProfileDto {
             if value.len() > 0 {
                 // If the string is empty, the DB will assign NULL.
                 errors.push(profile::validate_locale(value).err());
-            }
-        }
-        if let Some(value) = &self.settings {
-            if value.len() > 0 {
-                // If the string is empty, the DB will assign NULL.
-                errors.push(profile::validate_settings(value).err());
             }
         }
 
@@ -322,24 +303,16 @@ impl Validator for ModifyUserProfileDto {
 
 impl Into<ModifyUserProfile> for ModifyUserProfileDto {
     fn into(self) -> ModifyUserProfile {
-        let role = match self.role {
-            Some(value) => UserRole::try_from(value.as_str()).ok(),
-            None => None,
-        };
-        let settings = match self.settings {
-            Some(value) => Value::from_str(&value.as_str()).ok(),
-            None => None,
-        };
         ModifyUserProfile {
             nickname: self.nickname.clone(),
             email: self.email.clone(),
             password: None,
-            role: role,
+            role: self.role.clone(),
             avatar: None,
             descript: self.descript.clone(),
             theme: self.theme.clone(),
             locale: self.locale.clone(),
-            settings: settings,
+            settings: self.settings.clone(),
         }
     }
 }
@@ -402,18 +375,6 @@ impl ProfileMock {
     }
     pub fn locale_max() -> String {
         (0..(profile::LOCALE_MAX + 1)).map(|_| 'a').collect()
-    }
-    pub fn settings_min() -> String {
-        let val_min: String = (0..(profile::SETTINGS_MIN - 1 - 8)).map(|_| 'a').collect();
-        Value::from_iter(vec![("a", val_min)]).to_string() // Value::Object {"a":"a"}  {"a":1}
-    }
-    pub fn settings_max() -> String {
-        let val_max: String = (0..(profile::SETTINGS_MAX + 1 - 8)).map(|_| 'a').collect();
-        Value::from_iter(vec![("a", val_max)]).to_string() // Value::Object {"a":"aa...a"}
-    }
-    pub fn settings_wrong() -> String {
-        let value = Self::settings_min();
-        value[0..(value.len() - 1)].to_string()
     }
 }
 
