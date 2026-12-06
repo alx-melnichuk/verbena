@@ -51,16 +51,14 @@ const TOKEN_RECOVERY: &str = concat!(
     "H16LMFEmE1fuP7fu4hdc4XRk7j9XTd2pOxry-jHiPMJ-ijWKhZrXORmac2KFLMf6dUO2qWh7LcmpD73WWfqoAqMPUnAUDreY_xwkZ3wofSUXHsloucUbk=",
 );
 
-pub fn configure() -> impl FnOnce(&mut web::ServiceConfig) {
-    |config: &mut web::ServiceConfig| {
-        config
-            // POST /api/recovery
-            .service(recovery)
-            // PUT /api/recovery/{recovery_token}
-            .service(confirm_recovery)
-            // GET /api/recovery/clear_for_expired
-            .service(recovery_clear_for_expired);
-    }
+pub fn configure(config: &mut web::ServiceConfig) {
+    config
+        // POST /api/recovery
+        .service(recovery)
+        // PUT /api/recovery/{recovery_token}
+        .service(confirm_recovery)
+        // GET /api/recovery/clear_for_expired
+        .service(recovery_clear_for_expired);
 }
 
 /// recovery
