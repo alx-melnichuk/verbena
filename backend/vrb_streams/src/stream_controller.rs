@@ -1,7 +1,14 @@
 use std::{borrow::Cow, fs, ops::Deref, path};
 
-use actix_multipart::form::{MultipartForm, tempfile::TempFile, text::Text};
-use actix_web::{HttpResponse, delete, get, post, put, web};
+use actix_multipart::{
+    MultipartError,
+    form::{MultipartForm, MultipartFormConfig, tempfile::TempFile, text::Text},
+};
+use actix_web::{
+    HttpRequest, HttpResponse, ResponseError, delete,
+    error::{InternalError, PayloadError},
+    get, put, web,
+};
 use chrono::{DateTime, Duration, SecondsFormat::Millis, Utc};
 use log::error;
 use mime::IMAGE;
@@ -11,7 +18,7 @@ use vrb_authent::authentication::{Authenticated, RequireAuth};
 use vrb_common::{
     alias_path::alias_path_stream,
     api_error::ApiError,
-    err, parser,
+    err,
     validators::{self, ValidationChecks, Validator, msg_validation},
 };
 use vrb_db::{enm_stream_state::StreamState, enm_user_role::UserRole};
@@ -30,7 +37,7 @@ use crate::{
         PageStreamTagDto, SEARCH_STREAM_AND_TAGS_LIMIT, SEARCH_STREAM_AND_TAGS_LIMIT_MAX, SEARCH_STREAM_AND_TAGS_LIMIT_MIN,
         SEARCH_STREAM_AND_TAGS_PAGE, SEARCH_STREAM_TAGS_LIMIT, SEARCH_STREAM_TAGS_LIMIT_MAX, SEARCH_STREAM_TAGS_LIMIT_MIN,
         SEARCH_STREAM_TAGS_PAGE, SearchStreamAndTags, SearchStreamAndTagsDto, SearchStreamDate, SearchStreamDateDto, SearchStreamTag,
-        SearchStreamTagDto, StreamAndTagsDto, StreamConfigDto, StreamTagDto, ToggleStreamStateDto,
+        SearchStreamTagDto, StreamAndTags, StreamAndTagsDto, StreamConfigDto, StreamTagDto, StreamTagSortColumn, ToggleStreamStateDto,
     },
 };
 
@@ -48,11 +55,6 @@ pub const MSG_GET_LIST_OTHER_USER_STREAMS_EVENTS: &str = "get_list_other_users_e
 // 403 Access denied - insufficient user rights.
 pub const MSG_GET_LIST_OTHER_USER_STREAMS_PERIOD: &str = "get_period_other_users_streams";
 
-// ** Section: Stream Post **
-// ** Section: Stream Put **
-// 406 Not acceptable - Error deserializing field tag. // Use: post_stream_and_tags, put_stream_and_tags
-pub const MSG_INVALID_FIELD_TAG: &str = "invalid_field_tag";
-
 // ** Section: Stream Put state **
 
 // 406 Not acceptable - Not acceptable to go from old_state to new_state.
@@ -63,27 +65,79 @@ pub const MSG_EXIST_IS_ACTIVE_STREAM: &str = "exist_is_active_stream";
 // ** Section: Stream Delete **
 // ** **
 
-pub fn configure() -> impl FnOnce(&mut web::ServiceConfig) {
-    |config: &mut web::ServiceConfig| {
-        //     GET /api/streams/{id}
-        config
-            .service(get_stream_and_tags_by_id)
-            // GET /api/streams
-            .service(get_stream_and_tags)
-            // GET /api/streams_config
-            .service(get_stream_config)
-            // GET /api/streams_calendar
-            .service(get_streams_calendar)
-            // GET /api/streams_popural_tags
-            .service(get_stream_popural_tags)
-            // POST /api/streams
-            .service(post_stream_and_tags)
-            // PUT /api/streams/toggle/{id}
-            .service(put_toggle_state)
-            // PUT /api/streams/{id}
-            .service(put_stream_and_tags)
-            // DELETE /api/streams/{id}
-            .service(delete_stream_and_tags);
+pub fn configure(config: &mut web::ServiceConfig) {
+    // Get the configuration for "Streams".
+    let config_strm = ConfigStrm::init_by_env();
+
+    config
+        // GET /api/streams/{id}
+        .service(get_stream_and_tags_by_id)
+        // GET /api/streams
+        .service(get_stream_and_tags)
+        // GET /api/streams_config
+        .service(get_stream_config)
+        // GET /api/streams_calendar
+        .service(get_streams_calendar)
+        // GET /api/streams_popural_tags
+        .service(get_stream_popural_tags)
+        // PUT /api/streams/toggle/{id}
+        .service(put_toggle_state)
+        // DELETE /api/streams/{id}
+        .service(delete_stream_and_tags);
+
+    // Add a configuration with limits for loading the "logo" file.
+    // POST /api/streams
+    config_post_stream_and_tags(config, config_strm.clone());
+
+    // Add a configuration with limits for loading the "logo" file.
+    // PUT /api/streams/{id}
+    config_put_stream_and_tags(config, config_strm);
+}
+
+pub fn config_post_stream_and_tags(config: &mut web::ServiceConfig, config_strm: ConfigStrm) {
+    // Maximum size for logo files.
+    let logo_max_size: usize = config_strm.strm_logo_max_size.try_into().unwrap();
+
+    let resource = web::resource("/api/streams");
+    #[rustfmt::skip]
+    let resource = if logo_max_size > 0 {
+        resource.app_data(MultipartFormConfig::default().total_limit(logo_max_size).error_handler(multipart_handler_strm_logo))
+    } else { resource };
+    #[rustfmt::skip]
+    config.service(
+        resource.wrap(RequireAuth::allowed_roles(RequireAuth::all_roles())).route(web::post().to(post_stream_and_tags)),
+    );
+}
+pub fn config_put_stream_and_tags(config: &mut web::ServiceConfig, config_strm: ConfigStrm) {
+    // Maximum size for logo files.
+    let logo_max_size: usize = config_strm.strm_logo_max_size.try_into().unwrap();
+
+    let resource = web::resource("/api/streams/{id}");
+    #[rustfmt::skip]
+    let resource = if logo_max_size > 0 {
+        resource.app_data(MultipartFormConfig::default().total_limit(logo_max_size).error_handler(multipart_handler_strm_logo))
+    } else { resource };
+    #[rustfmt::skip]
+    config.service(
+        resource.wrap(RequireAuth::allowed_roles(RequireAuth::all_roles())).route(web::put().to(put_stream_and_tags)),
+    );
+}
+
+fn multipart_handler_strm_logo(err: MultipartError, req: &HttpRequest) -> actix_web::Error {
+    if matches!(&err, MultipartError::Payload(PayloadError::Overflow)) {
+        // Get the configuration for "Streams".
+        let config_strm_opt = req.app_data::<web::Data<ConfigStrm>>().map(|d| d.as_ref());
+        // Maximum size for logo files.
+        #[rustfmt::skip]
+        let logo_max_size = if config_strm_opt.is_some() { config_strm_opt.unwrap().strm_logo_max_size } else { 0 };
+
+        let json = json!({"maxFileSize": logo_max_size });
+        error!("{}.{}; {}", 413, err::MSG_FILE_TOO_LARGE, json.to_string());
+        let err2 = ApiError::new(413, err::MSG_FILE_TOO_LARGE) // 413
+            .add_param(Cow::Borrowed("invalidFileSize"), &json);
+        InternalError::from_response(err, ApiError::error_response(&err2)).into()
+    } else {
+        err.into()
     }
 }
 
@@ -99,40 +153,49 @@ pub fn get_file_name(user_id: i32, date_time: DateTime<Utc>) -> String {
 ///
 /// One could call with following curl.
 /// ```text
-/// curl -i -X GET http://localhost:8080/api/streams/1
+/// curl -i -X GET http://127.0.0.1:8080/api/streams/1
 /// ```
 ///
 /// Return the found specified stream (`StreamAndTagsDto`) with status 200 or 204 (no content) if the stream is not found.
 ///
 #[utoipa::path(
     responses(
-        (status = 200, description = "A stream with the specified ID was found.", body = StreamAndTagsDto),
+        (status = 200, description = "A stream with the specified ID was found.", body = StreamAndTagsDto,
+            examples(
+            ("without logo" = (summary = "without logo", description = "Stream without file logo.",
+                value = json!(StreamAndTagsDto::from({
+                    let mut strm = StreamAndTags::new(1, 5, "Travel to Spain summer.", Utc::now(), &["spain", "tourism"]);
+                    strm.logo = Some("".to_string()); strm }
+                ) )
+            )),
+            ("with logo" = (summary = "with logo", description = "Stream with file logo.",
+                value = json!(StreamAndTagsDto::from({
+                    let mut strm = StreamAndTags::new(1, 5, "Travel to Spain summer.", Utc::now(), &["spain", "tourism"]);
+                    strm.logo = Some("/picture/trip_spain01.jpg".to_string()); strm }
+                ) )
+            )),
+            ),
+        ),
         (status = 204, description = "The stream with the specified ID was not found."),
-        (status = 416, description = "Error parsing input parameter. `curl -i -X GET http://localhost:8080/api/streams/2a`", 
-            body = ApiError, example = json!(ApiError::create(416, err::MSG_PARSING_TYPE_NOT_SUPPORTED
-                , "`id` - invalid digit found in string (2a)"))),
-        (status = 507, description = "Database error.", body = ApiError, 
+        (status = 404, description = "Error parsing input parameter. `curl -i -X GET http://127.0.0.1:8080/api/streams/2a`",
+            body = ApiError, example = json!(ApiError::new(404, "can not parse \"2a\" to a u32"))),
+        (status = 507, description = "Database error.", body = ApiError,
             example = json!(ApiError::create(507, err::MSG_DATABASE, "Error while querying the database."))),
     ),
     params(("id", description = "Unique stream ID.")),
-    security(("bearer_auth" = [])),
+    // security(("bearer_auth" = [])),
 )]
-// Used to get information about a stream in chat without authorization.
+// GET /api/streams/{id}
 #[get("/api/streams/{id}")]
 pub async fn get_stream_and_tags_by_id(
     stream_db: web::Data<StreamDbApp>,
-    request: actix_web::HttpRequest,
+    stream_id: web::Path<u32>,
 ) -> actix_web::Result<HttpResponse, ApiError> {
     // Get data from request.
-    let id_str = request.match_info().query("id").to_string();
-    let id = parser::parse_i32(&id_str).map_err(|e| {
-        let message = &format!("{}; `{}` - {}", err::MSG_PARSING_TYPE_NOT_SUPPORTED, "id", &e);
-        error!("{}.{}", 416, &message);
-        ApiError::new(416, &message) // 416
-    })?;
+    let stream_id: i32 = stream_id.into_inner().try_into().unwrap();
 
     // Get 'stream' by id.
-    let opt_stream_and_tags = stream_db.get_stream_and_tags(id).await.map_err(|e| {
+    let opt_stream_and_tags = stream_db.get_stream_and_tags(stream_id).await.map_err(|e| {
         error!("{}.{}; {}", 507, err::MSG_DATABASE, &e);
         ApiError::create(507, err::MSG_DATABASE, &e) // 507
     })?;
@@ -154,7 +217,7 @@ pub async fn get_stream_and_tags_by_id(
 /// {
 ///   userId?: number,                      // optional
 ///   live?: boolean,                       // optional
-///   filter?: "future" | "past" | "period" // optional 
+///   filter?: "future" | "past" | "period" // optional
 ///   starttime?: DateTime<Utc>,            // optional
 ///   finishtime?: DateTime<Utc>,           // optional
 ///   sortDesc?: boolean,                   // optional
@@ -166,12 +229,12 @@ pub async fn get_stream_and_tags_by_id(
 /// "userId" - user identifier;
 /// "live" - sign of a "live" stream ("state" = ["preparing", "started", "paused"]);
 /// "filter" - defines data filtering:
-///   "future" - Get future streams with a "starttime" greater than or equal 
+///   "future" - Get future streams with a "starttime" greater than or equal
 ///              to the one specified in the "starttime" field (in UTC format).
-///   "past"   - Get past streams with a "starttime" less than the one 
+///   "past"   - Get past streams with a "starttime" less than the one
 ///              specified in the "starttime" field (in UTC format).
 ///              To sort in descending order, use sortDesc=true.
-///   "period" - Get streams with a "starttime" greater than or equal to 
+///   "period" - Get streams with a "starttime" greater than or equal to
 ///              the one specified in the "starttime" field.
 ///              And less than or equal to the one specified in the "finishtime"
 ///              field. The "starttime" and "finishtime" values ​​are specified in
@@ -179,12 +242,12 @@ pub async fn get_stream_and_tags_by_id(
 /// "starttime"  - Date value (in UTC format). Used in conjunction with the "filter"
 ///                field. If not specified, the current date and time are used.
 /// "finishtime" - Date value (in UTC format). Used in conjunction with the "filter" field.
-/// 
+///
 /// "sortDesc"   - Descending sorting flag.
 ///                Takes the following values:
 ///   true              - Sort by the "starttime" field in descending order;
 ///   false (undefined) - Sort by the "starttime" field in ascending order;
-/// 
+///
 /// "tag"   - Get streams that have the specified tag.
 /// "page"  - page number, stratified from 1 (1 by default);
 /// "limit" - number of records on the page (5 by default);
@@ -192,49 +255,49 @@ pub async fn get_stream_and_tags_by_id(
 /// It is recommended to enter the date and time in ISO8601 format.
 /// ```text
 /// var d1 = new Date();
-/// { starttime: d1.toISOString() } // "2020-01-20T20:10:57.000Z"
+/// { starttime: d1.toISOString() } // "2030-01-20T20:10:57.000Z"
 /// ```
 /// It is allowed to specify the date and time with a time zone value.
 /// ```text
-/// { "starttime": "2020-01-20T22:10:57+02:00" }
+/// { "starttime": "2030-01-20T22:10:57+02:00" }
 /// ```
-/// 
+///
 /// One could call with following curl.
 /// Get streams with "live" true.
 /// ```text
-/// curl -i -X GET 'http://localhost:8080/api/streams?userId=1&live=true' -H 'Content-Type: application/json'
+/// curl -i -X GET 'http://127.0.0.1:8080/api/streams?userId=1&live=true' -H 'Content-Type: application/json'
 /// ```
 /// Get future streams (from current date and time).
 /// ```text
-/// curl -i -X GET 'http://localhost:8080/api/streams?userId=1&filter=future' -H 'Content-Type: application/json'
+/// curl -i -X GET 'http://127.0.0.1:8080/api/streams?userId=1&filter=future' -H 'Content-Type: application/json'
 /// ```
 /// Get past streams (from current date and time).
 /// ```text
-/// curl -i -X GET 'http://localhost:8080/api/streams?userId=1&filter=past' -H 'Content-Type: application/json'
+/// curl -i -X GET 'http://127.0.0.1:8080/api/streams?userId=1&filter=past' -H 'Content-Type: application/json'
 /// ```
 /// Get past streams (from the specified date and time).
 /// ```text
-/// curl -i -X GET 'http://localhost:8080/api/streams?userId=1&filter=past&starttime=2020-02-02T20:10:00.000Z' \
+/// curl -i -X GET 'http://127.0.0.1:8080/api/streams?userId=1&filter=past&starttime=2030-02-02T20:10:00.000Z' \
 ///  -H 'Content-Type: application/json'
 /// ```
 /// Get streams for the specified period.
 /// ```text
-/// curl -i -X GET 'http://localhost:8080/api/streams?userId=1&filter=period&starttime=2020-02-02T20:10:00.000Z \
-/// &finishtime=2020-02-12T20:10:00.000Z' -H 'Content-Type: application/json'
+/// curl -i -X GET 'http://127.0.0.1:8080/api/streams?userId=1&filter=period&starttime=2030-02-02T20:10:00.000Z \
+/// &finishtime=2030-02-12T20:10:00.000Z' -H 'Content-Type: application/json'
 /// ```
 /// Get streams that have the tag "tag02".
 /// ```text
-/// curl -i -X GET 'http://localhost:8080/api/streams?tag=tag02' -H 'Content-Type: application/json'
+/// curl -i -X GET 'http://127.0.0.1:8080/api/streams?tag=tag02' -H 'Content-Type: application/json'
 /// ```
 /// Get the first page of streams.
 /// ```text
-/// curl -i -X GET 'http://localhost:8080/api/streams?userId=1&page=1&limit=5' -H 'Content-Type: application/json'
+/// curl -i -X GET 'http://127.0.0.1:8080/api/streams?userId=1&page=1&limit=5' -H 'Content-Type: application/json'
 /// ```
 /// Get the second page of streams.
 /// ```text
-/// curl -i -X GET 'http://localhost:8080/api/streams?userId=1&page=2&limit=5' -H 'Content-Type: application/json'
+/// curl -i -X GET 'http://127.0.0.1:8080/api/streams?userId=1&page=2&limit=5' -H 'Content-Type: application/json'
 /// ```
-/// 
+///
 /// Response structure PageStreamAndTagsDto:
 /// ```text
 /// {
@@ -285,12 +348,12 @@ pub async fn get_stream_and_tags_by_id(
 /// "stopped"   - the date the stream was stopped;
 /// "source"    - stream source;
 /// "createdAt" - date of stream creation;
-/// "updatedAt" - date of stream modification; 
+/// "updatedAt" - date of stream modification;
 /// "tags"      - list of stream tags;
 /// ```
-/// 
+///
 /// Return found data on streams (`PageStreamAndTagsDto`) with status 200.
-/// 
+///
 #[utoipa::path(
     responses(
         (status = 200, description = "Result of the stream request.", body = PageStreamAndTagsDto),
@@ -298,31 +361,43 @@ pub async fn get_stream_and_tags_by_id(
             example = json!(ApiError::new(401, err::MSG_MISSING_TOKEN))),
         (status = 406, body = ApiError,
             description = "The finish date is less than the start date. \
-            Validation error. `curl -X GET 'http://localhost:8080/api/streams?filter=period \
+            Validation error. `curl -X GET 'http://127.0.0.1:8080/api/streams?filter=period \
             &starttime=2030-03-02T08:00:00.000Z&finishtime=2030-03-01T08:00:00.000Z`",
-            example = json!(ApiError::new(406, MSG_FINISH_LESS_START).add_param(Cow::Borrowed("invalidPeriod"), &serde_json::json!(
+            example = json!(ApiError::new(406, MSG_FINISH_LESS_START).add_param(Cow::Borrowed("invalidPeriod"), &json!(
                 { "streamPeriodStart": "2030-03-02T08:00:00.000Z", "streamPeriodFinish": "2030-03-01T08:00:00.000Z" })) )),
         (status = 413, body = ApiError,
             description = "The finish date of the search period exceeds the limit. \
-            Validation error. `curl -X GET 'http://localhost:8080/api/streams?filter=period \
+            Validation error. `curl -X GET 'http://127.0.0.1:8080/api/streams?filter=period \
             &starttime=2030-01-01T08:00:00.000Z&finishtime=2030-04-01T08:00:00.000Z`",
-            example = json!(ApiError::new(413, MSG_FINISH_EXCEEDS_LIMIT).add_param(Cow::Borrowed("periodTooLong"), 
-            &serde_json::json!({ "actualPeriodFinish": "2030-04-01T08:00:00.000Z", "maxPeriodFinish": "2030-03-07T08:00:00.000Z" 
+            example = json!(ApiError::new(413, MSG_FINISH_EXCEEDS_LIMIT).add_param(Cow::Borrowed("periodTooLong"),
+            &json!({ "actualPeriodFinish": "2030-04-01T08:00:00.000Z", "maxPeriodFinish": "2030-03-07T08:00:00.000Z"
                 , "periodMaxNumberDays": PERIOD_MAX_NUMBER_DAYS })))),
-        (status = 417, body = [ApiError], 
-            description = "Validation error. `curl -X GET 'http://localhost:8080/api/streams?filter=period`",
+        (status = 417, body = [ApiError],
+            description = "Validation error. `curl -X GET 'http://127.0.0.1:8080/api/streams?filter=period`",
             example = json!(ApiError::validations(
                 (SearchStreamAndTagsDto::from(SearchStreamAndTags::new(None, Some(FilterStream::Period), None, None)))
                     .validate().err().unwrap()) )),
-        (status = 507, description = "Database error.", body = ApiError, 
+        (status = 507, description = "Database error.", body = ApiError,
             example = json!(ApiError::create(507, err::MSG_DATABASE, "Error while querying the database."))),
+    ),
+    params(
+        ("userId" = Option<u32>, Query, description = "User identifier."),
+        ("live" = Option<bool>, Query, description = "Sign of a \"live\" stream (\"state\" = [\"preparing\", \"started\", \"paused\"])."),
+        ("filter" = Option<FilterStream>, Query, description = "Defines data filtering."),
+        ("starttime" = Option<DateTime<Utc>>, Query, description =
+            "Date value (in UTC format). Used in conjunction with the \"filter\" field. If not specified, the current date and time are used."),
+        ("finishtime" = Option<DateTime<Utc>>, Query, description = "Date value (in UTC format). Used in conjunction with the \"filter\" field."),
+        ("sortDesc" = Option<bool>, Query, description = "Descending sorting flag. true  - Sort by the \"starttime\" field in descending order; false (undefined) - Sort by the \"starttime\" field in ascending order;"),
+        ("tag" = Option<String>, Query, description = "Get streams that have the specified tag."),
+        ("page" = Option<u32>, Query, description = "Page number, stratified from 1 (1 by default)."),
+        ("limit" = Option<u32>, Query, description = "Number of records on the page (5 by default)"),
     ),
     security(("bearer_auth" = [])),
 )]
-#[rustfmt::skip]
+// GET /api/streams
 #[get("/api/streams", wrap = "RequireAuth::allowed_roles(RequireAuth::all_roles())")]
 pub async fn get_stream_and_tags(
-    stream_db: web::Data<StreamDbApp>, 
+    stream_db: web::Data<StreamDbApp>,
     query_params: web::Query<SearchStreamAndTagsDto>,
 ) -> actix_web::Result<HttpResponse, ApiError> {
     // Get search parameters.
@@ -336,14 +411,14 @@ pub async fn get_stream_and_tags(
     }
 
     let opt_filter = search_stream_dto.filter.clone();
-    let opt_starttime  = search_stream_dto.starttime.clone();
-    let opt_finishtime  = search_stream_dto.finishtime.clone();
+    let opt_starttime = search_stream_dto.starttime.clone();
+    let opt_finishtime = search_stream_dto.finishtime.clone();
 
     if Some(FilterStream::Period) == opt_filter && opt_starttime.is_some() && opt_finishtime.is_some() {
         let start = opt_starttime.unwrap();
         let finish = opt_finishtime.unwrap();
         if start > finish {
-            let json = serde_json::json!({ "streamPeriodStart": start.to_rfc3339_opts(Millis, true)
+            let json = json!({ "streamPeriodStart": start.to_rfc3339_opts(Millis, true)
                 , "streamPeriodFinish": finish.to_rfc3339_opts(Millis, true) });
             error!("{}.{}; {}", 406, MSG_FINISH_LESS_START, json.to_string());
             return Err(ApiError::new(406, MSG_FINISH_LESS_START) // 406
@@ -351,33 +426,46 @@ pub async fn get_stream_and_tags(
         }
         let max_finish = start + Duration::days(PERIOD_MAX_NUMBER_DAYS.into());
         if max_finish <= finish {
-            let json = serde_json::json!({ "actualPeriodFinish": finish.to_rfc3339_opts(Millis, true)
+            let json = json!({ "actualPeriodFinish": finish.to_rfc3339_opts(Millis, true)
                 , "maxPeriodFinish": max_finish.to_rfc3339_opts(Millis, true), "periodMaxNumberDays": PERIOD_MAX_NUMBER_DAYS });
             error!("{}.{}; {}", 413, MSG_FINISH_EXCEEDS_LIMIT, json.to_string());
             return Err(ApiError::new(413, MSG_FINISH_EXCEEDS_LIMIT) // 413
                 .add_param(Cow::Borrowed("periodTooLong"), &json));
-        } 
+        }
     }
-    
+
     let page: u32 = search_stream_dto.page.unwrap_or(SEARCH_STREAM_AND_TAGS_PAGE);
     let limit: u32 = search_stream_dto.limit.unwrap_or(SEARCH_STREAM_AND_TAGS_LIMIT);
 
     let mut search_stream: SearchStreamAndTags = search_stream_dto.into();
     search_stream.page = Some(page);
-    let limit = if limit > SEARCH_STREAM_AND_TAGS_LIMIT_MIN { limit } else { SEARCH_STREAM_AND_TAGS_LIMIT_MIN };
-    let limit = if limit <= SEARCH_STREAM_AND_TAGS_LIMIT_MAX { limit } else { SEARCH_STREAM_AND_TAGS_LIMIT_MAX };
+    let limit = if limit > SEARCH_STREAM_AND_TAGS_LIMIT_MIN {
+        limit
+    } else {
+        SEARCH_STREAM_AND_TAGS_LIMIT_MIN
+    };
+    let limit = if limit <= SEARCH_STREAM_AND_TAGS_LIMIT_MAX {
+        limit
+    } else {
+        SEARCH_STREAM_AND_TAGS_LIMIT_MAX
+    };
     search_stream.limit = Some(limit);
 
     // A query to obtain a list of "streams" based on the specified search parameters.
-    let (count, stream_and_tags) =
-        stream_db.filter_stream_and_tags_by_pages(search_stream).await.map_err(|e| {
-            error!("{}.{}; {}", 507, err::MSG_DATABASE, &e);
-            ApiError::create(507, err::MSG_DATABASE, &e)
-        })?;
-        
+    let (count, stream_and_tags) = stream_db.filter_stream_and_tags_by_pages(search_stream).await.map_err(|e| {
+        error!("{}.{}; {}", 507, err::MSG_DATABASE, &e);
+        ApiError::create(507, err::MSG_DATABASE, &e)
+    })?;
+
     let list: Vec<StreamAndTagsDto> = stream_and_tags.into_iter().map(|v| v.into()).collect();
     let pages: u32 = count / limit + if (count % limit) > 0 { 1 } else { 0 };
-    let result = PageStreamAndTagsDto { list, limit, count, page, pages };
+    let result = PageStreamAndTagsDto {
+        list,
+        limit,
+        count,
+        page,
+        pages,
+    };
 
     Ok(HttpResponse::Ok().json(result)) // 200
 }
@@ -388,7 +476,7 @@ pub async fn get_stream_and_tags(
 ///
 /// One could call with following curl.
 /// ```text
-/// curl -i -X GET http://localhost:8080/api/streams_config
+/// curl -i -X GET http://127.0.0.1:8080/api/streams_config
 /// ```
 ///
 /// Returns the configuration settings for the stream image (`StreamConfigDto`) with status 200.
@@ -421,19 +509,20 @@ pub async fn get_stream_and_tags(
         ),
         (status = 401, description = "An authorization token is required.", body = ApiError,
             example = json!(ApiError::new(401, err::MSG_MISSING_TOKEN))),
-        (status = 403, description = "Access denied: insufficient user rights.", body = ApiError,
-            example = json!(ApiError::new(403, err::MSG_ACCESS_DENIED))),
     ),
     security(("bearer_auth" = []))
 )]
+// GET /api/streams_config
 #[get("/api/streams_config", wrap = "RequireAuth::allowed_roles(RequireAuth::all_roles())")]
-#[rustfmt::skip]
 pub async fn get_stream_config(config_strm: web::Data<ConfigStrm>) -> actix_web::Result<HttpResponse, ApiError> {
     let cfg_strm = config_strm;
+    #[rustfmt::skip]
     let max_size = if cfg_strm.strm_logo_max_size > 0 { Some(cfg_strm.strm_logo_max_size) } else { None };
     let valid_types = cfg_strm.strm_logo_valid_types.clone();
     let ext = cfg_strm.strm_logo_ext.clone();
+    #[rustfmt::skip]
     let max_width = if cfg_strm.strm_logo_max_width > 0 { Some(cfg_strm.strm_logo_max_width) } else { None };
+    #[rustfmt::skip]
     let max_height = if cfg_strm.strm_logo_max_height > 0 { Some(cfg_strm.strm_logo_max_height) } else { None };
     // Get configuration data.
     let stream_config_dto = StreamConfigDto::new(max_size, valid_types, ext, max_width, max_height);
@@ -444,7 +533,7 @@ pub async fn get_stream_config(config_strm: web::Data<ConfigStrm>) -> actix_web:
 /// get_streams_calendar
 ///
 /// Get a list of dates for the specified period that have streams.
-/// 
+///
 /// Request structure:
 /// ```text
 /// {
@@ -456,53 +545,58 @@ pub async fn get_stream_config(config_strm: web::Data<ConfigStrm>) -> actix_web:
 /// "userId" - user identifier (current default user);
 /// "start" start date of the period (in Utc-format);
 /// "finish" end date of the period (in Utc-format);
-/// 
+///
 /// It is recommended to enter the date and time in ISO8601 format.
 /// ```text
 /// var d1 = new Date();
-/// { start: d1.toISOString() } // "2020-01-20T20:10:57.000Z"
+/// { start: d1.toISOString() } // "2030-01-20T20:10:57.000Z"
 /// ```
 /// It is allowed to specify the date and time with a time zone value.
 /// ```text
-/// { "start": "2020-01-20T22:10:57+02:00" }
-/// 
+/// { "start": "2030-01-20T22:10:57+02:00" }
+///
 /// The maximum period value (the difference between the "finish" date and the "start" date) is 65 days.
-/// 
+///
 /// One could call with following curl.
 /// ```text
-/// curl -i -X GET http://localhost:8080/api/streams_calendar? \
+/// curl -i -X GET http://127.0.0.1:8080/api/streams_calendar? \
 ///     start=2030-03-01T08:00:00.000Z&finish=2030-03-31T08:00:00.000Z
 /// ```
-/// Could be called with all fields with the next curl. 
+/// Could be called with all fields with the next curl.
 /// The "userId" parameter can be specified if the user has the "Admin" role.
 /// ```text
-/// curl -i -X GET http://localhost:8080/api/streams_calendar?userId=1 \
+/// curl -i -X GET http://127.0.0.1:8080/api/streams_calendar?userId=1 \
 ///     &start=2030-03-01T08:00:00.000Z&finish=2030-03-31T08:00:00.000Z
 /// ```
 /// Return found dates that contain streams ([DateTime<Utc>]) with status 200.
-/// 
+///
 #[utoipa::path(
     responses(
-        (status = 200, description = "Result is an array with dates containing streams.", body = Vec<DateTime<Utc>>, example = 
+        (status = 200, description = "Result is an array with dates containing streams.", body = Vec<DateTime<Utc>>, example =
             json!([ "2030-04-01T08:00:00.000Z", "2030-04-04T08:00:00.000Z", "2030-04-10T08:00:00.000Z", "2030-04-0T08:00:00.000Z" ])),
         (status = 401, description = "An authorization token is required.", body = ApiError,
             example = json!(ApiError::new(401, err::MSG_MISSING_TOKEN))),
         (status = 403, description = "Access denied: insufficient user rights.", body = ApiError,
-            example = json!(ApiError::create(403, err::MSG_ACCESS_DENIED, &format!("{}; {}", 
+            example = json!(ApiError::create(403, err::MSG_ACCESS_DENIED, &format!("{}; {}",
                 MSG_GET_LIST_OTHER_USER_STREAMS_PERIOD, "curr_user_id: 1, user_id: 2")))),
         (status = 406, description = "The finish date is less than the start date.", body = ApiError,
-            example = json!(ApiError::new(406, MSG_FINISH_LESS_START).add_param(Cow::Borrowed("invalidPeriod"), &serde_json::json!(
+            example = json!(ApiError::new(406, MSG_FINISH_LESS_START).add_param(Cow::Borrowed("invalidPeriod"), &json!(
                 { "streamPeriodStart": "2030-03-02T08:00:00.000Z", "streamPeriodFinish": "2030-03-01T08:00:00.000Z" })) )),
         (status = 413, description = "The finish date of the search period exceeds the limit.", body = ApiError,
-            example = json!(ApiError::new(413, MSG_FINISH_EXCEEDS_LIMIT).add_param(Cow::Borrowed("periodTooLong"), 
-            &serde_json::json!({ "actualPeriodFinish": "2030-04-01T08:00:00.000Z", "maxPeriodFinish": "2030-03-10T08:00:00.000Z" 
+            example = json!(ApiError::new(413, MSG_FINISH_EXCEEDS_LIMIT).add_param(Cow::Borrowed("periodTooLong"),
+            &json!({ "actualPeriodFinish": "2030-04-01T08:00:00.000Z", "maxPeriodFinish": "2030-03-10T08:00:00.000Z"
                 , "periodMaxNumberDays": PERIOD_MAX_NUMBER_DAYS })))),
-        (status = 507, description = "Database error.", body = ApiError, 
+        (status = 507, description = "Database error.", body = ApiError,
             example = json!(ApiError::create(507, err::MSG_DATABASE, "Error while querying the database."))),
+    ),
+    params(
+        ("userId" = Option<u32>, Query, description = "User identifier (current default user)."),
+        ("start" = DateTime<Utc>, Query, description = "Start date of the period (in Utc-format)."),
+        ("finish" = DateTime<Utc>, Query, description = "End date of the period (in Utc-format)."),
     ),
     security(("bearer_auth" = [])),
 )]
-#[rustfmt::skip]
+// GET /api/streams_calendar
 #[get("/api/streams_calendar", wrap = "RequireAuth::allowed_roles(RequireAuth::all_roles())")]
 pub async fn get_streams_calendar(
     authenticated: Authenticated,
@@ -527,7 +621,7 @@ pub async fn get_streams_calendar(
         return Err(ApiError::create(403, err::MSG_ACCESS_DENIED, &message)); // 403
     }
     if finish < start {
-        let json = serde_json::json!({ "streamPeriodStart": start.to_rfc3339_opts(Millis, true)
+        let json = json!({ "streamPeriodStart": start.to_rfc3339_opts(Millis, true)
             , "streamPeriodFinish": finish.to_rfc3339_opts(Millis, true) });
         error!("{}.{}; {}", 406, MSG_FINISH_LESS_START, json.to_string());
         return Err(ApiError::new(406, MSG_FINISH_LESS_START) // 406
@@ -535,7 +629,7 @@ pub async fn get_streams_calendar(
     }
     let max_finish = start + Duration::days(PERIOD_MAX_NUMBER_DAYS.into());
     if max_finish <= finish {
-        let json = serde_json::json!({ "actualPeriodFinish": finish.to_rfc3339_opts(Millis, true)
+        let json = json!({ "actualPeriodFinish": finish.to_rfc3339_opts(Millis, true)
             , "maxPeriodFinish": max_finish.to_rfc3339_opts(Millis, true), "periodMaxNumberDays": PERIOD_MAX_NUMBER_DAYS });
         error!("{}.{}; {}", 413, MSG_FINISH_EXCEEDS_LIMIT, json.to_string());
         return Err(ApiError::new(413, MSG_FINISH_EXCEEDS_LIMIT) // 413
@@ -546,11 +640,9 @@ pub async fn get_streams_calendar(
     search_stream_date.user_id = user_id;
 
     // Find for an entity (stream period) by SearchStreamEvent.
-    let res_data =
-    stream_db.filter_stream_dates(search_stream_date).await
-    .map_err(|e| {
+    let res_data = stream_db.filter_stream_dates(search_stream_date).await.map_err(|e| {
         error!("{}.{}; {}", 507, err::MSG_DATABASE, &e);
-        ApiError::create(507, err::MSG_DATABASE, &e)    
+        ApiError::create(507, err::MSG_DATABASE, &e)
     })?;
 
     let list: Vec<String> = res_data.iter().map(|d| d.to_rfc3339_opts(Millis, true)).collect();
@@ -559,9 +651,9 @@ pub async fn get_streams_calendar(
 }
 
 /// get_stream_popural_tags
-/// 
+///
 /// Get a list of popular tags.
-/// 
+///
 /// Request structure:
 /// ```text
 /// {
@@ -575,19 +667,19 @@ pub async fn get_streams_calendar(
 ///   "id"         - Record ID (default).
 ///   "name"       - Tag value.
 ///   "countlinks" - Number of links to the tag.
-/// "sortDesc"   - Descending sorting flag.
+/// "sortDesc"   - Descending sorting flag (by field value ("sortColumn").
 ///                Takes the following values:
-///   true              - Sort by the "starttime" field in descending order;
-///   false (undefined) - Sort by the "starttime" field in ascending order (default);
+///   true              - Sort by the field value in descending order;
+///   false (undefined) - Sort by the field value in ascending order (default);
 /// "page"  - page number, stratified from 1 (1 by default);
 /// "limit" - number of records on the page (5 by default);
 /// ```
 /// One could call with following curl.
 /// Получить список тегов (сортировка по полю "" по возрастанию).
 /// ```text
-/// curl -i -X GET 'http://localhost:8080/api/streams_popural_tags' -H 'Content-Type: application/json'
+/// curl -i -X GET 'http://127.0.0.1:8080/api/streams_popural_tags' -H 'Content-Type: application/json'
 /// ```
-/// 
+///
 /// Response structure PageStreamTagDto:
 /// ```text
 /// {
@@ -612,9 +704,9 @@ pub async fn get_streams_calendar(
 /// "name" - tag value;
 /// "countLinks"  - number of links to the tag;
 /// ```
-/// 
+///
 /// Return found data on tags (`PageStreamTagDto`) with status 200.
-/// 
+///
 #[utoipa::path(
     responses(
         (status = 200, description = "The result is an array of popular tags.",
@@ -622,14 +714,23 @@ pub async fn get_streams_calendar(
         (status = 401, description = "An authorization token is required.", body = ApiError,
             example = json!(ApiError::new(401, err::MSG_MISSING_TOKEN))),
         (status = 403, description = "Access denied: insufficient user rights.", body = ApiError,
-            example = json!(ApiError::create(403, err::MSG_ACCESS_DENIED, &format!("{}; {}", 
+            example = json!(ApiError::create(403, err::MSG_ACCESS_DENIED, &format!("{}; {}",
                 MSG_GET_LIST_OTHER_USER_STREAMS_PERIOD, "curr_user_id: 1, user_id: 2")))),
-        (status = 507, description = "Database error.", body = ApiError, 
+        (status = 507, description = "Database error.", body = ApiError,
             example = json!(ApiError::create(507, err::MSG_DATABASE, "Error while querying the database."))),
+    ),
+    params(
+        ("sortColumn" = Option<StreamTagSortColumn>, Query, description =
+            "Name of the sorting field: \"id\" - Record ID (default); \"name\" - Tag value; \"countlinks\" - Number of links to the tag"),
+        ("sortDesc" = Option<bool>, Query, description =
+            "Descending sorting flag (by field value (\"sortColumn\"))
+            : true - Sort by the field value in descending order; false (undefined) - Sort by the field value in ascending order (default);"),
+        ("page" = Option<u32>, Query, description = "Page number, stratified from 1 (1 by default)."),
+        ("limit" = Option<u32>, Query, description = "Number of records on the page (12 by default)."),
     ),
     security(("bearer_auth" = [])),
 )]
-#[rustfmt::skip]
+// GET /api/streams_popural_tags
 #[get("/api/streams_popural_tags", wrap = "RequireAuth::allowed_roles(RequireAuth::all_roles())")]
 pub async fn get_stream_popural_tags(
     stream_db: web::Data<StreamDbApp>,
@@ -643,15 +744,16 @@ pub async fn get_stream_popural_tags(
 
     let mut search_stream_tag = SearchStreamTag::from(search_stream_tag_dto);
     search_stream_tag.page = Some(page);
+    #[rustfmt::skip]
     let limit = if limit > SEARCH_STREAM_TAGS_LIMIT_MIN { limit } else { SEARCH_STREAM_TAGS_LIMIT_MIN };
+    #[rustfmt::skip]
     let limit = if limit <= SEARCH_STREAM_TAGS_LIMIT_MAX { limit } else { SEARCH_STREAM_TAGS_LIMIT_MAX };
     search_stream_tag.limit = Some(limit);
 
     // Find for an entity (stream period) by SearchStreamEvent.
-    let (limit, page, stream_tags) =
-    stream_db.get_stream_tags(search_stream_tag).await.map_err(|e| {
+    let (limit, page, stream_tags) = stream_db.get_stream_tags(search_stream_tag).await.map_err(|e| {
         error!("{}.{}; {}", 507, err::MSG_DATABASE, &e);
-        ApiError::create(507, err::MSG_DATABASE, &e)    
+        ApiError::create(507, err::MSG_DATABASE, &e)
     })?;
 
     let list: Vec<StreamTagDto> = stream_tags.into_iter().map(|v| v.into()).collect();
@@ -713,44 +815,28 @@ fn new_stream_dto(title: &str, descript: &str, starttime: &str, tag_list: &str) 
     }
 }
 
-#[derive(Debug, MultipartForm)]
+#[derive(Debug, MultipartForm, utoipa::ToSchema)]
 pub struct CreateStreamForm {
+    #[schema(value_type = String)]
     pub title: Text<String>,
+    #[schema(value_type = Option<String>)]
     pub descript: Option<Text<String>>,
+    #[schema(value_type = Option<DateTime<Utc>>)]
     pub starttime: Option<Text<DateTime<Utc>>>,
+    #[schema(value_type = Option<String>)]
     pub source: Option<Text<String>>,
-    pub tags: Text<String>,
+    #[schema(value_type = Vec<String>)]
+    pub tags: Vec<Text<String>>,
+    #[schema(value_type = Option<String>, format = Binary, content_media_type = "application/octet-stream")]
     pub logofile: Option<TempFile>,
 }
 
-impl CreateStreamForm {
-    pub fn convert(create_stream_form: CreateStreamForm) -> Result<(CreateStreamAndTagsDto, Option<TempFile>), String> {
-        let val = create_stream_form.tags.into_inner();
-        let res_tags: Result<Vec<String>, serde_json::error::Error> = serde_json::from_str(&val);
-        if let Err(err) = res_tags {
-            return Err(err.to_string());
-        }
-        let tags: Vec<String> = res_tags.unwrap();
-
-        Ok((
-            CreateStreamAndTagsDto {
-                title: create_stream_form.title.to_string(),
-                descript: create_stream_form.descript.map(|v| v.to_string()),
-                starttime: create_stream_form.starttime.map(|v| v.into_inner()),
-                source: create_stream_form.source.map(|v| v.to_string()),
-                tags,
-            },
-            create_stream_form.logofile,
-        ))
-    }
-}
-
 /// post_stream_and_tags
-/// 
+///
 /// Create a new stream.
-/// 
+///
 /// Multipart/form-data is used to transfer data.
-/// 
+///
 /// Request structure:
 /// ```text
 /// {
@@ -758,81 +844,86 @@ impl CreateStreamForm {
 ///   descript?: String,         // optional
 ///   starttime?: DateTime<Utc>, // optional
 ///   source?: String,           // optional
-///   tags: String,              // required
+///   tags: String[],            // required
 ///   logofile?: TempFile,       // optional
 /// }
 /// ```
 /// Where:
 /// "title" - stream title;
 /// "descript" - description of the stream;
-/// "starttime" - date and time (in Utc-format "2020-01-20T20:10:57.000Z") of the start of the stream;
+/// "starttime" - date and time (in Utc-format "2030-01-20T20:10:57.000Z") of the start of the stream;
 /// "source" - source value ("obs" by default) of the stream;
-/// "tags" - serialized array of string values of stream tags("['tag1','tag2']");
+/// "tags" - an array of tags (string array);
 /// "logofile" - attached stream image file (jpeg,gif,png,bmp);
-/// 
+///
 /// The "starttime" field indicates the date of the future stream.
 /// And cannot contain a past period (date and time).
-/// 
+///
 /// It is recommended to enter the date and time in ISO 8601 format.
 /// ```text
 /// var d1 = new Date();
-/// { starttime: d1.toISOString() } // "2020-01-20T20:10:57.000Z"
+/// { starttime: d1.toISOString() } // "2030-01-20T20:10:57.000Z"
 /// ```
 /// It is allowed to specify the date and time with a time zone value.
 /// ```text
-/// { "starttime": "2020-01-20T22:10:57+02:00" }
+/// { "starttime": "2030-01-20T22:10:57+02:00" }
 /// ```
-/// The "tags" field represents a serialized array of string values.
+/// The "tags" field represents an array of string values.
 /// ```text
-/// { 'tags': JSON.stringify(["tag1", "tag2"]) } // "['tag1', 'tag2']"
+/// const formData: FormData = new FormData();
+/// ["tag1", "tag2"].forEach((value) => formData.append("tags", value));
 /// ```
 /// One could call with following curl.
 /// ```text
-/// curl -i -X POST http://localhost:8080/api/streams -F "title=title1" -F "tags=['tag1','tag2']"
+/// curl -i -X POST http://127.0.0.1:8080/api/streams -F "title=title1" -F 'tags=tag1' -F 'tags=tag2'
 /// ```
 /// Could be called with all fields with the next curl.
 /// ```text
-/// curl -i -X POST http://localhost:8080/api/streams -F "title=title2" -F "descript=descript2" \
-/// -F "starttime=2020-01-20T20:10:57.000Z" -F "tags=['tag1','tag2']"
+/// curl -i -X POST http://127.0.0.1:8080/api/streams -F "title=title2" -F "descript=descript2" \
+/// -F "starttime=2030-01-20T20:10:57.000Z" -F 'tags=tag1' -F 'tags=tag2'
 /// ```
 /// Additionally, you can specify the name of the image file.
 /// ```text
-/// curl -i -X POST http://localhost:8080/api/streams -F "title=title2" -F "descript=descript2" \
-/// -F "starttime=2020-01-20T20:10:57.000Z" -F "tags=['tag1','tag2']" -F "logofile=@image.jpg"
+/// curl -i -X POST http://127.0.0.1:8080/api/streams -F "title=title2" -F "descript=descript2" \
+/// -F "starttime=2030-01-20T20:10:57.000Z" -F 'tags=tag1' -F 'tags=tag2' -F "logofile=@image.jpg"
 /// ```
-///  
+///
 /// Return a new stream (`StreamAndTagsDto`) with status 201.
-/// 
+///
 #[utoipa::path(
+    post,
+    path = "/api/streams",
+    request_body(
+        content = CreateStreamForm,
+        content_type = "multipart/form-data",
+        description = "Create a new stream.",
+        encoding(("tags" = (explode = true))),
+    ),
     responses(
-        (status = 201, description = "Create a new stream.", body = StreamAndTagsDto,
-            example = json!(new_stream_dto("Stream title", "Description of the stream.", "2020-01-20T20:10:57.000Z", "tag1,tag2")) ),
-        (status = 406, description = "Error deserializing field \"tags\". `curl -X POST http://localhost:8080/api/streams
-            -F 'title=title' -F 'tags=[\"tag\"'`",
-            body = ApiError, example = json!(ApiError::create(406, MSG_INVALID_FIELD_TAG, "EOF while parsing a list at line 1 column 6"))),
-        (status = 413, description = "Invalid image file size. `curl -i -X POST http://localhost:8080/api/streams
-            -F 'title=title2'  -F 'tags=[\"tag1\"]' -F 'logofile=@image.jpg'`", body = ApiError,
-            example = json!(ApiError::new(413, err::MSG_INVALID_FILE_SIZE).add_param(Cow::Borrowed("invalidFileSize"),
-                &json!({ "actualFileSize": 186, "maxFileSize": 160 })))),
-        (status = 415, description = "Uploading a file with an invalid type `svg`. `curl -i -X POST http://localhost:8080/api/streams
-            -F 'title=title3'  -F 'tags=[\"tag3\"]' -F 'logofile=@image.svg'`", body = ApiError,
+        (status = 201, description = "A new stream has been created.", body = StreamAndTagsDto,
+            example = json!(new_stream_dto("Stream title", "Description of the stream.", "2030-01-20T20:10:57.000Z", "tag1,tag2")) ),
+        (status = 413, description = "The file is too large. `curl -i -X POST http://127.0.0.1:8080/api/streams
+            -F 'title=title2'  -F 'tags=tag1' -F 'logofile=@image.jpg'`", body = ApiError,
+            example = json!(ApiError::new(413, err::MSG_FILE_TOO_LARGE).add_param(Cow::Borrowed("invalidFileSize"),
+                &json!({ "maxFileSize": 160 })))),
+        (status = 415, description = "Uploading a file with an invalid type `svg`. `curl -i -X POST http://127.0.0.1:8080/api/streams
+            -F 'title=title3'  -F 'tags=tag3' -F 'logofile=@image.svg'`", body = ApiError,
             example = json!(ApiError::new(415, err::MSG_INVALID_FILE_TYPE).add_param(Cow::Borrowed("invalidFileType"),
                 &json!({ "actualFileType": "image/svg+xml", "validFileType": "image/jpeg,image/png" })))),
-        (status = 417, description = "Validation error. `curl -X POST http://localhost:8080/api/streams
-            -F 'title=t' -F 'descript=d' -F 'starttime=2020-01-20T20:10:57.000Z' -F 'tags=[]'`", body = [ApiError],
-            example = json!(ApiError::validations((new_stream_dto("u", "d", "2020-01-20T20:10:57.000Z", "")).validate().err().unwrap()))
+        (status = 417, description = "Validation error. `curl -X POST http://127.0.0.1:8080/api/streams
+            -F 'title=t' -F 'descript=d' -F 'starttime=2030-01-20T20:10:57.000Z'`", body = [ApiError],
+            example = json!(ApiError::validations((new_stream_dto("u", "d", "2030-01-20T20:10:57.000Z", "")).validate().err().unwrap()))
         ),
         (status = 500, description = "Error loading file.", body = ApiError, example = json!(
             ApiError::create(500, err::MSG_ERROR_UPLOAD_FILE, "/tmp/demo.jpg - File not found."))),
-        (status = 507, description = "Database error.", body = ApiError, 
+        (status = 507, description = "Database error.", body = ApiError,
             example = json!(ApiError::create(507, err::MSG_DATABASE, "Error while querying the database."))),
         (status = 510, description = "Error while converting file.", body = ApiError,
             example = json!(ApiError::create(510, err::MSG_ERROR_CONVERT_FILE, "Invalid source file image type \"svg\""))),
     ),
     security(("bearer_auth" = [])),
 )]
-#[rustfmt::skip]
-#[post("/api/streams", wrap = "RequireAuth::allowed_roles(RequireAuth::all_roles())")]
+// POST "/api/streams"
 pub async fn post_stream_and_tags(
     authenticated: Authenticated,
     config_strm: web::Data<config_strm::ConfigStrm>,
@@ -844,11 +935,14 @@ pub async fn post_stream_and_tags(
     let curr_user_id = user.id;
 
     // Get data from MultipartForm.
-    let (create_stream_and_tags_dto, logo_file) = CreateStreamForm::convert(create_stream_form)
-        .map_err(|e| {
-            error!("{}.{}; {}", 406, MSG_INVALID_FIELD_TAG, &e);
-            ApiError::create(406, MSG_INVALID_FIELD_TAG, &e) // 406
-        })?;
+    let create_stream_and_tags_dto = CreateStreamAndTagsDto {
+        title: create_stream_form.title.to_string(),
+        descript: create_stream_form.descript.map(|v| v.to_string()),
+        starttime: create_stream_form.starttime.map(|v| v.into_inner()),
+        source: create_stream_form.source.map(|v| v.to_string()),
+        tags: create_stream_form.tags.into_iter().map(|text| text.into_inner()).collect(),
+    };
+    let logo_file = create_stream_form.logofile;
 
     // Checking the validity of the data model.
     let validation_res = create_stream_and_tags_dto.validate();
@@ -865,14 +959,7 @@ pub async fn post_stream_and_tags(
         if temp_file.size == 0 {
             break;
         }
-        // Check file size for maximum value.
-        let logo_max_size = usize::try_from(config_strm.strm_logo_max_size).unwrap();
-        if logo_max_size > 0 && temp_file.size > logo_max_size {
-            let json = json!({ "actualFileSize": temp_file.size, "maxFileSize": logo_max_size });
-            error!("{}.{}; {}", 413, err::MSG_INVALID_FILE_SIZE, json.to_string());
-            return Err(ApiError::new(413, err::MSG_INVALID_FILE_SIZE) // 413
-                .add_param(Cow::Borrowed("invalidFileSize"), &json));
-        }
+
         // Checking the mime type file for valid mime types.
         #[rustfmt::skip]
         let file_mime_type = match temp_file.content_type { Some(v) => v.to_string(), None => "".to_string() };
@@ -889,44 +976,43 @@ pub async fn post_stream_and_tags(
         // Add 'file path' + 'file name'.'file extension'.
         let path: path::PathBuf = [&config_strm.strm_logo_files_dir, &name].iter().collect();
         let full_path_file = path.to_str().unwrap().to_string();
-        // Persist the temporary file at the target path.
-        // If a file exists at the target path, persist will atomically replace it.
-        let res_upload = temp_file.file.persist(&full_path_file);
-        if let Err(err) = res_upload {
+        // Copy the uploaded file to the directory specified in the configuration.
+        // Note: if a file exists at the target path, fs::copy() will atomically replace it.
+        #[rustfmt::skip]
+        fs::copy(temp_file.file.path(), &full_path_file).map_err(|err| {
             let msg = format!("{} - {}", &full_path_file, err.to_string());
             error!("{}.{}; {}", 500, err::MSG_ERROR_UPLOAD_FILE, &msg);
-            return Err(ApiError::create(500, err::MSG_ERROR_UPLOAD_FILE, &msg)) // 500
-        }
+            ApiError::create(500, err::MSG_ERROR_UPLOAD_FILE, &msg) // 500
+        })?;
+
         path_new_logo_file = full_path_file;
 
         // Convert the file to another mime type.
-        let res_convert_logo_file = convert_logo_file(&path_new_logo_file, config_strm.clone(), "post_stream_and_tags()")
-            .map_err(|e| {
-                error!("{}.{}; {}", 510, err::MSG_ERROR_CONVERT_FILE, &e);
-                ApiError::create(510, err::MSG_ERROR_CONVERT_FILE, &e) // 510
-            })?;
+        let res_convert_logo_file = convert_logo_file(&path_new_logo_file, config_strm.clone(), "post_stream_and_tags()").map_err(|e| {
+            error!("{}.{}; {}", 510, err::MSG_ERROR_CONVERT_FILE, &e);
+            ApiError::create(510, err::MSG_ERROR_CONVERT_FILE, &e) // 510
+        })?;
         if let Some(new_path_file) = res_convert_logo_file {
             path_new_logo_file = new_path_file;
         }
-        
+
         break;
     }
 
     let mut create_stream_and_tags: CreateStreamAndTags = create_stream_and_tags_dto.into();
     create_stream_and_tags.user_id = curr_user_id;
-    
+
     let alias_path_strm = alias_path_stream::AliasStrm::new(&config_strm.strm_logo_files_dir);
     let alias_strm = alias_path_strm.as_ref();
 
     if path_new_logo_file.len() > 0 {
         // Replace file path prefix with alias.
-        let alias_logo_file= alias_strm.path_to_alias(&path_new_logo_file);
+        let alias_logo_file = alias_strm.path_to_alias(&path_new_logo_file);
         create_stream_and_tags.logo = Some(alias_logo_file);
     }
 
     // Add a new entity (stream).
-    let res_data = stream_db.create_stream_and_tags(create_stream_and_tags).await
-    .map_err(|e| {
+    let res_data = stream_db.create_stream_and_tags(create_stream_and_tags).await.map_err(|e| {
         error!("{}.{}; {}", 507, err::MSG_DATABASE, &e);
         ApiError::create(507, err::MSG_DATABASE, &e)
     });
@@ -947,40 +1033,20 @@ pub async fn post_stream_and_tags(
 
 // ** Section: Stream Put **
 
-#[derive(Debug, MultipartForm)]
+#[derive(Debug, MultipartForm, utoipa::ToSchema)]
 pub struct ModifyStreamForm {
+    #[schema(value_type = Option<String>)]
     pub title: Option<Text<String>>,
+    #[schema(value_type = Option<String>)]
     pub descript: Option<Text<String>>,
+    #[schema(value_type = Option<DateTime<Utc>>)]
     pub starttime: Option<Text<DateTime<Utc>>>,
+    #[schema(value_type = Option<String>)]
     pub source: Option<Text<String>>,
-    pub tags: Option<Text<String>>,
+    #[schema(value_type = Option<Vec<String>>)]
+    pub tags: Option<Vec<Text<String>>>,
+    #[schema(value_type = Option<String>, format = Binary, content_media_type = "application/octet-stream")]
     pub logofile: Option<TempFile>,
-}
-
-impl ModifyStreamForm {
-    pub fn convert(modify_stream_form: ModifyStreamForm) -> Result<(ModifyStreamAndTagsDto, Option<TempFile>), String> {
-        let tags: Option<Vec<String>> = match modify_stream_form.tags {
-            Some(v) => {
-                let val = v.into_inner();
-                let res_tags: Result<Vec<String>, serde_json::error::Error> = serde_json::from_str(&val);
-                if let Err(err) = res_tags {
-                    return Err(err.to_string());
-                }
-                Some(res_tags.unwrap())
-            }
-            None => None,
-        };
-        Ok((
-            ModifyStreamAndTagsDto {
-                title: modify_stream_form.title.map(|v| v.into_inner()),
-                descript: modify_stream_form.descript.map(|v| v.into_inner()),
-                starttime: modify_stream_form.starttime.map(|v| v.into_inner()),
-                source: modify_stream_form.source.map(|v| v.into_inner()),
-                tags,
-            },
-            modify_stream_form.logofile,
-        ))
-    }
 }
 
 /// put_stream_and_tags
@@ -992,81 +1058,94 @@ impl ModifyStreamForm {
 /// Request structure:
 /// ```text
 /// {
-///   title?: String,            // optional - stream title;
-///   descript?: String,         // optional - description of the stream;
-///   starttime?: DateTime<Utc>, // optional - date and time of the start of the stream;
-///   source?: String,           // optional - source value ("obs" by default) of the stream;
-///   tags?: String,             // optional - serialized array of string values of stream tags("['tag1','tag2']");
-///   logofile?: TempFile,       // optional - attached stream image file (jpeg,gif,png,bmp);
+///   title?: String,            // optional
+///   descript?: String,         // optional
+///   starttime?: DateTime<Utc>, // optional
+///   source?: String,           // optional
+///   tags?: String[],           // optional
+///   logofile?: TempFile,       // optional
 /// }
 /// ```
-/// The "starttime" field is specified in the Utc format: "2020-01-20T20:10:57.000Z".
-/// 
+/// Where:
+/// "title" - stream title;
+/// "descript" - description of the stream;
+/// "starttime" - date and time (in Utc-format "2030-01-20T20:10:57.000Z") of the start of the stream;
+/// "source" - source value ("obs" by default) of the stream;
+/// "tags" - an array of tags (string array);
+/// "logofile" - attached stream image file (jpeg,gif,png,bmp);
+///
+/// The "starttime" field is specified in the Utc format: "2030-01-20T20:10:57.000Z".
+///
 /// The "starttime" field indicates the date of the future stream.
 /// And cannot contain a past period (date and time).
 ///
 /// It is recommended to enter the date and time in ISO 8601 format.
 /// ```text
 /// var d1 = new Date();
-/// { starttime: d1.toISOString() } // "2020-01-20T20:10:57.000Z"
+/// { starttime: d1.toISOString() } // "2030-01-20T20:10:57.000Z"
 /// ```
 /// It is allowed to specify the date and time with a time zone value.
 /// ```text
-/// { "starttime": "2020-01-20T22:10:57+02:00" }
+/// { "starttime": "2030-01-20T22:10:57+02:00" }
 /// ```
-/// The "tags" field represents a serialized array of string values.
+/// The "tags" field represents an array of string values.
 /// ```text
-/// { 'tags': JSON.stringify(["tag1", "tag2"]) } // "['tag1', 'tag2']"
+/// const formData: FormData = new FormData();
+/// ["tag1", "tag2"].forEach((value) => formData.append("tags", value));
 /// ```
 /// One could call with following curl.
 /// ```text
-/// curl -i -X PUT http://localhost:8080/api/streams/1 -F "title=title1" -F "tags=['tag1','tag2']"
+/// curl -i -X PUT http://127.0.0.1:8080/api/streams/1 -F "title=title1" -F 'tags=tag1' -F 'tags=tag2'
 /// ```
 /// Could be called with all fields with the next curl.
 /// ```text
-/// curl -i -X PUT http://localhost:8080/api/streams/1 -F "title=title2" -F "descript=descript2" \
-///   -F "starttime=2020-01-20T20:10:57.000Z" -F "tags=['tag1','tag2']"
+/// curl -i -X PUT http://127.0.0.1:8080/api/streams/1 -F "title=title2" -F "descript=descript2" \
+///   -F "starttime=2030-01-20T20:10:57.000Z" -F 'tags=tag1' -F 'tags=tag2'
 /// ```
 /// Additionally, you can specify the name of the image file.
 /// ```text
-/// curl -i -X PUT http://localhost:8080/api/streams/1 -F "title=title2" -F "descript=descript2" \
-///   -F "starttime=2020-01-20T20:10:57.000Z" -F "tags=['tag1','tag2']" -F "logofile=@image.jpg"
+/// curl -i -X PUT http://127.0.0.1:8080/api/streams/1 -F "title=title2" -F "descript=descript2" \
+///   -F "starttime=2030-01-20T20:10:57.000Z" -F 'tags=tag1' -F 'tags=tag2' -F "logofile=@image.jpg"
 /// ```
-///  
+///
 /// Return the stream with updated data (`StreamAndTagsDto`) with status 200 or 204 (no content) if the stream is not found.
 ///
 #[utoipa::path(
+    put,
+    path = "/api/streams/{id}",
+    request_body(
+        content = ModifyStreamForm,
+        content_type = "multipart/form-data",
+        description = "Update stream data.",
+        encoding(("tags" = (explode = true))),
+    ),
     responses(
         (status = 200, description = "Update the stream with new data.", body = StreamAndTagsDto),
         (status = 204, description = "The stream with the specified ID was not found."),
-        (status = 406, description = "Error deserializing field \"tags\". `curl -X PUT http://localhost:8080/api/streams/1
-            -F 'title=title' -F 'tags=[\"tag\"'`",
-            body = ApiError, example = json!(ApiError::create(406, MSG_INVALID_FIELD_TAG, "EOF while parsing a list at line 1 column 6"))),
-        (status = 413, description = "Invalid image file size. `curl -i -X PUT http://localhost:8080/api/streams/1
-            -F 'title=title2'  -F 'tags=[\"tag1\"]' -F 'logofile=@image.jpg'`", body = ApiError,
-            example = json!(ApiError::new(413, err::MSG_INVALID_FILE_SIZE).add_param(Cow::Borrowed("invalidFileSize"),
-                &json!({ "actualFileSize": 186, "maxFileSize": 160 })))),
-        (status = 415, description = "Uploading a file with an invalid type `svg`. `curl -i -X PUT http://localhost:8080/api/streams/1
-            -F 'title=title3'  -F 'tags=[\"tag3\"]' -F 'logofile=@image.svg'`", body = ApiError,
+        (status = 404, description = "Error parsing input parameter. `curl -i -X PUT http://127.0.0.1:8080/api/streams/2a
+                -F 'title=title3'  -F 'tags=tag3'`", body = ApiError,
+            example = json!(ApiError::new(404, "can not parse \"2a\" to a u32"))),
+        (status = 413, description = "The file is too large. `curl -i -X PUT http://127.0.0.1:8080/api/streams/1
+            -F 'title=title2'  -F 'tags=tag1' -F 'logofile=@image.jpg'`", body = ApiError,
+            example = json!(ApiError::new(413, err::MSG_FILE_TOO_LARGE).add_param(Cow::Borrowed("invalidFileSize"),
+                &json!({ "maxFileSize": 160 })))),
+        (status = 415, description = "Uploading a file with an invalid type `svg`. `curl -i -X PUT http://127.0.0.1:8080/api/streams/1
+            -F 'title=title3'  -F 'tags=tag3' -F 'logofile=@image.svg'`", body = ApiError,
             example = json!(ApiError::new(415, err::MSG_INVALID_FILE_TYPE).add_param(Cow::Borrowed("invalidFileType"),
                 &json!({ "actualFileType": "image/svg+xml", "validFileType": "image/jpeg,image/png" })))),
-        (status = 416, description = "Error parsing input parameter. `curl -i -X PUT http://localhost:8080/api/streams/2a
-                -F 'title=title3'  -F 'tags=[\"tag3\"]'`", body = ApiError,
-            example = json!(ApiError::new(416, 
-                &format!("{}; {}", err::MSG_PARSING_TYPE_NOT_SUPPORTED, "`id` - invalid digit found in string (2a)")))),
-        (status = 417, description = "Validation error. `curl -X PUT http://localhost:8080/api/streams/1
-            -F 'title=t' -F 'descript=d' -F 'starttime=2020-01-20T20:10:57.000Z' -F 'tags=[]'`", body = [ApiError],
+        (status = 417, description = "Validation error. `curl -X PUT http://127.0.0.1:8080/api/streams/1
+            -F 'title=t' -F 'descript=d' -F 'starttime=2030-01-20T20:10:57.000Z'`", body = [ApiError],
             example = json!(ApiError::validations(
                 (ModifyStreamAndTagsDto {
                     title: Some("u".to_string()),
                     descript: Some("d".to_string()),
-                    starttime: Some(DateTime::parse_from_rfc3339("2020-01-20T20:10:57.000Z").unwrap().with_timezone(&Utc)),
+                    starttime: Some(DateTime::parse_from_rfc3339("2030-01-20T20:10:57.000Z").unwrap().with_timezone(&Utc)),
                     source: None,
                     tags: Some(vec!()),
                 }).validate().err().unwrap()) )),
         (status = 500, description = "Error loading file.", body = ApiError, example = json!(
             ApiError::create(500, err::MSG_ERROR_UPLOAD_FILE, "/tmp/demo.jpg - File not found."))),
-        (status = 507, description = "Database error.", body = ApiError, 
+        (status = 507, description = "Database error.", body = ApiError,
             example = json!(ApiError::create(507, err::MSG_DATABASE, "Error while querying the database."))),
         (status = 510, description = "Error while converting file.", body = ApiError,
             example = json!(ApiError::create(510, err::MSG_ERROR_CONVERT_FILE, "Invalid source file image type \"svg\""))),
@@ -1075,13 +1154,11 @@ impl ModifyStreamForm {
     security(("bearer_auth" = [])),
 )]
 // PUT /api/streams/{id}
-#[rustfmt::skip]
-#[put("/api/streams/{id}", wrap = "RequireAuth::allowed_roles(RequireAuth::all_roles())")]
 pub async fn put_stream_and_tags(
     authenticated: Authenticated,
     config_strm: web::Data<config_strm::ConfigStrm>,
     stream_db: web::Data<StreamDbApp>,
-    request: actix_web::HttpRequest,
+    stream_id: web::Path<u32>,
     MultipartForm(modify_stream_form): MultipartForm<ModifyStreamForm>,
 ) -> actix_web::Result<HttpResponse, ApiError> {
     // Get current user details.
@@ -1089,19 +1166,17 @@ pub async fn put_stream_and_tags(
     let curr_user_id = user.id;
 
     // Get data from request.
-    let id_str = request.match_info().query("id").to_string();
-    let id = parser::parse_i32(&id_str).map_err(|e| {
-        let message = &format!("{}; `{}` - {}", err::MSG_PARSING_TYPE_NOT_SUPPORTED, "id", &e);
-        error!("{}.{}", 416, &message);
-        ApiError::new(416, &message) // 416
-    })?;
+    let stream_id: i32 = stream_id.into_inner().try_into().unwrap();
 
     // Get data from MultipartForm.
-    let (modify_stream_and_tags_dto, logo_file) = ModifyStreamForm::convert(modify_stream_form)
-    .map_err(|e| {
-        error!("{}.{}; {}", 406, MSG_INVALID_FIELD_TAG, &e);
-        ApiError::create(406, MSG_INVALID_FIELD_TAG, &e) // 406
-    })?;
+    let modify_stream_and_tags_dto = ModifyStreamAndTagsDto {
+        title: modify_stream_form.title.map(|v| v.into_inner()),
+        descript: modify_stream_form.descript.map(|v| v.into_inner()),
+        starttime: modify_stream_form.starttime.map(|v| v.into_inner()),
+        source: modify_stream_form.source.map(|v| v.into_inner()),
+        tags: modify_stream_form.tags.map(|v| v.into_iter().map(|v| v.into_inner()).collect()),
+    };
+    let logo_file = modify_stream_form.logofile;
 
     // If there is not a single field in the MultipartForm, it gives an error 400 "Multipart stream is incomplete".
 
@@ -1109,15 +1184,17 @@ pub async fn put_stream_and_tags(
     let validation_res = modify_stream_and_tags_dto.validate();
     if let Err(validation_errors) = validation_res {
         let mut is_no_fields_to_update = false;
-        let errors = validation_errors.iter().map(|err| {
-            if !is_no_fields_to_update && err.params.contains_key(validators::NM_NO_FIELDS_TO_UPDATE) {
-                is_no_fields_to_update = true;
-                let valid_names = [ModifyStreamAndTagsDto::valid_names(), vec!["logofile"]].concat().join(",");
-                ValidationChecks::no_fields_to_update(&[false], &valid_names, err::MSG_NO_FIELDS_TO_UPDATE).err().unwrap()
-            } else {
-                err.clone()
-            }
-        }).collect();
+        #[rustfmt::skip]
+        let errors = validation_errors.iter()
+            .map(|err| {
+                if !is_no_fields_to_update && err.params.contains_key(validators::NM_NO_FIELDS_TO_UPDATE) {
+                    is_no_fields_to_update = true;
+                    let valid_names = [ModifyStreamAndTagsDto::valid_names(), vec!["logofile"]].concat().join(",");
+                    ValidationChecks::no_fields_to_update(&[false], &valid_names, err::MSG_NO_FIELDS_TO_UPDATE).err().unwrap()
+                } else {
+                    err.clone()
+                }
+            }).collect();
         if !is_no_fields_to_update || logo_file.is_none() {
             error!("{}.{}", 417, msg_validation(&errors));
             return Ok(ApiError::to_response(&ApiError::validations(errors))); // 417
@@ -1133,14 +1210,6 @@ pub async fn put_stream_and_tags(
         if temp_file.size == 0 {
             logo = Some("".to_string()); // Set the "logo" field to ``.
             break;
-        }
-        let logo_max_size = usize::try_from(config_strm.strm_logo_max_size).unwrap();
-        // Check file size for maximum value.
-        if logo_max_size > 0 && temp_file.size > logo_max_size {
-            let json = json!({ "actualFileSize": temp_file.size, "maxFileSize": logo_max_size });
-            error!("{}.{}; {}", 413, err::MSG_INVALID_FILE_SIZE, json.to_string());
-            return Err(ApiError::new(413, err::MSG_INVALID_FILE_SIZE) // 413
-                .add_param(Cow::Borrowed("invalidFileSize"), &json));
         }
 
         // Checking the mime type file for valid mime types.
@@ -1160,25 +1229,25 @@ pub async fn put_stream_and_tags(
         // Add 'file path' + 'file name'.'file extension'.
         let path: path::PathBuf = [&config_strm.strm_logo_files_dir, &name].iter().collect();
         let full_path_file = path.to_str().unwrap().to_string();
-        // Persist the temporary file at the target path.
-        // Note: if a file exists at the target path, persist will atomically replace it.
-        let res_upload = temp_file.file.persist(&full_path_file);
-        if let Err(err) = res_upload {
-            let message = format!("{}; {} - {}", err::MSG_ERROR_UPLOAD_FILE, &full_path_file, err.to_string());
-            error!("{}.{}", 500, &message);
-            return Err(ApiError::new(500, &message)); // 500
-        }
-        path_new_logo_file = full_path_file;
+        // Copy the uploaded file to the directory specified in the configuration.
+        // Note: if a file exists at the target path, fs::copy() will atomically replace it.
+        #[rustfmt::skip]
+        fs::copy(temp_file.file.path(), &full_path_file).map_err(|err| {
+            let msg = format!("{} - {}", &full_path_file, err.to_string());
+            error!("{}.{}; {}", 500, err::MSG_ERROR_UPLOAD_FILE, &msg);
+            ApiError::create(500, err::MSG_ERROR_UPLOAD_FILE, &msg) // 500
+        })?;
 
+        path_new_logo_file = full_path_file;
         // Convert the file to another mime type.
-        let res_convert_logo_file = convert_logo_file(&path_new_logo_file, config_strm.clone(), "put_stream_and_tags()")
-            .map_err(|e| {
-                error!("{}.{}; {}", 510, err::MSG_ERROR_CONVERT_FILE, &e);
-                ApiError::create(510, err::MSG_ERROR_CONVERT_FILE, &e) // 510
-            })?;
+        let res_convert_logo_file = convert_logo_file(&path_new_logo_file, config_strm.clone(), "put_stream_and_tags()").map_err(|e| {
+            error!("{}.{}; {}", 510, err::MSG_ERROR_CONVERT_FILE, &e);
+            ApiError::create(510, err::MSG_ERROR_CONVERT_FILE, &e) // 510
+        })?;
         if let Some(new_path_file) = res_convert_logo_file {
             path_new_logo_file = new_path_file;
         }
+
         break;
     }
 
@@ -1190,19 +1259,18 @@ pub async fn put_stream_and_tags(
         let alias_logo_file = alias_strm.path_to_alias(&path_new_logo_file);
         logo = Some(alias_logo_file);
     }
-
     let mut modify_stream_and_tags: ModifyStreamAndTags = modify_stream_and_tags_dto.into();
     modify_stream_and_tags.logo = logo.clone();
 
     // Modify an entity (stream).
-    let res_stream_and_tags = stream_db.modify_stream_and_tags(id, curr_user_id, modify_stream_and_tags).await
-    .map_err(|e| {
-        error!("{}.{}; {}", 507, err::MSG_DATABASE, &e);
-        ApiError::create(507, err::MSG_DATABASE, &e)
-    });
+    #[rustfmt::skip]
+    let res_stream_and_tags = stream_db.modify_stream_and_tags(stream_id, curr_user_id, modify_stream_and_tags).await
+        .map_err(|e| {
+            error!("{}.{}; {}", 507, err::MSG_DATABASE, &e);
+            ApiError::create(507, err::MSG_DATABASE, &e)
+        });
 
-    let opt_stream_and_tags = res_stream_and_tags
-    .map_err(|err| {
+    let opt_stream_and_tags = res_stream_and_tags.map_err(|err| {
         if path_new_logo_file.len() > 0 {
             if let Err(err) = fs::remove_file(&path_new_logo_file) {
                 error!("put_stream_and_tags() remove_file({}): error: {:?}", &path_new_logo_file, err);
@@ -1245,39 +1313,46 @@ pub async fn put_stream_and_tags(
 /// }
 /// ```
 /// The "StreamState" type accepts the following values: "waiting", "preparing", "started", "paused", "stopped".
-/// 
+///
 /// The new "state" value must be different from the old value.
-/// 
+///
 /// By default, the stream has the "waiting" state.
 /// In the "waiting" state, the stream is waiting for the broadcast start date and time.
-/// 
+///
 /// From "waiting", the stream can be switched to the "preparing" state.
 /// In the "preparing" state, you can prepare for the start of the broadcast: select web cameras,
 /// microphone, check other settings.
-/// 
+///
 /// From "preparing", the stream can be switched to the "started" state.
 /// In the "started" state, the stream is broadcast.
-/// 
+///
 /// From "preparing", the stream can be switched to the "stopped" state.
 /// In the "stopped" state, the stream broadcast is stopped.
-/// 
+///
 /// From "started", the stream can be switched to the "paused" state.
 /// In the "paused" state, the stream broadcast is temporarily stopped.
-/// 
+///
 /// From "paused", the stream can be switched to the "started" state.
-/// 
+///
 /// From "paused", the stream can be switched to the "stopped" state.
-/// 
+///
 /// From "started" a stream can be moved to the "stopped" state.
-/// 
+///
 /// One could call with following curl.
 /// ```text
-/// curl -i -X PUT http://localhost:8080/api/streams/toggle/1  -d '{"state": "started"}'
+/// curl -i -X PUT http://127.0.0.1:8080/api/streams/toggle/1  -d '{"state": "started"}'
 /// ```
 #[utoipa::path(
+    request_body(content = ToggleStreamStateDto,
+        description = "Set a new stream status.",
+        example = json!(ToggleStreamStateDto { state: StreamState::Paused })
+    ),
     responses(
         (status = 200, description = "Update the stream with new data.", body = StreamAndTagsDto),
         (status = 204, description = "The stream with the specified ID was not found."),
+        (status = 404, description = "Error parsing input parameter. `curl -i -X PUT http://127.0.0.1:8080/api/streams/toggle/2a
+            -d '{\"state\": \"started\"}'`",  body = ApiError,
+            example = json!(ApiError::new(404, "can not parse \"2a\" to a u32"))),
         (status = 406, description = "Unacceptable stream state.", body = ApiError,
             examples(
             ("old_equals_new" = (summary = "old state equals new", description = "Unacceptable transition: old flow state equals new.",
@@ -1294,47 +1369,37 @@ pub async fn put_stream_and_tags(
             example = json!(ApiError::new(409, MSG_EXIST_IS_ACTIVE_STREAM)
                     .add_param(Cow::Borrowed("activeStream"), &json!({ "id": 123, "title": Cow::Borrowed("Trip to Greece.") })) )
         ),
-        (status = 416, description = "Error parsing input parameter. `curl -i -X PUT http://localhost:8080/api/streams/toggle/2a 
-            -d '{\"state\": \"started\"}'`", body = ApiError,
-            example = json!(ApiError::create(416, err::MSG_PARSING_TYPE_NOT_SUPPORTED, "`id` - invalid digit found in string (2a)"))),
-        (status = 507, description = "Database error.", body = ApiError, 
+        (status = 507, description = "Database error.", body = ApiError,
             example = json!(ApiError::create(507, err::MSG_DATABASE, "Error while querying the database."))),
     ),
     params(("id", description = "Unique stream ID.")),
     security(("bearer_auth" = [])),
 )]
 // PUT /api/streams/toggle/{id}
-#[rustfmt::skip]
 #[put("/api/streams/toggle/{id}", wrap = "RequireAuth::allowed_roles(RequireAuth::all_roles())")]
 pub async fn put_toggle_state(
     authenticated: Authenticated,
     stream_db: web::Data<StreamDbApp>,
-    request: actix_web::HttpRequest,
+    stream_id: web::Path<u32>,
     json_body: web::Json<ToggleStreamStateDto>,
 ) -> actix_web::Result<HttpResponse, ApiError> {
     let user = authenticated.deref();
     let curr_user_id = user.id;
 
     // Get data from request.
-    let id_str = request.match_info().query("id").to_string();
-    let id = parser::parse_i32(&id_str).map_err(|e| {
-        let message = &format!("{}; `{}` - {}", err::MSG_PARSING_TYPE_NOT_SUPPORTED, "id", &e);
-        error!("{}.{}", 416, &message);
-        ApiError::new(416, &message) // 416
-    })?;
-
+    let stream_id: i32 = stream_id.into_inner().try_into().unwrap();
+    // Get a new status value.
     let new_state: StreamState = json_body.into_inner().state;
 
     // Find a stream by ID.
-    let opt_stream_and_tags = stream_db.get_stream_and_tags(id).await
-        .map_err(|e| {
-            error!("{}.{}; {}", 507, err::MSG_DATABASE, &e);
-            ApiError::create(507, err::MSG_DATABASE, &e)
-        })?;
+    let opt_stream_and_tags = stream_db.get_stream_and_tags(stream_id).await.map_err(|e| {
+        error!("{}.{}; {}", 507, err::MSG_DATABASE, &e);
+        ApiError::create(507, err::MSG_DATABASE, &e)
+    })?;
 
     if opt_stream_and_tags.is_none() {
         // If a stream with the specified ID is not found for the current user, then return status 204.
-        return Ok(HttpResponse::NoContent().finish()) // 204
+        return Ok(HttpResponse::NoContent().finish()); // 204
     }
     let stream_and_tags = opt_stream_and_tags.unwrap();
 
@@ -1360,14 +1425,11 @@ pub async fn put_toggle_state(
     }
     // If the stream goes into active state, then
     if vec![StreamState::Preparing, StreamState::Started, StreamState::Paused].contains(&new_state) {
-        
         // find any stream in active state.
-        let opt_stream2_and_tags = stream_db.get_stream_and_tags_in_live(curr_user_id, id)
-            .await
-            .map_err(|e| {
-                error!("{}.{}; {}", 507, err::MSG_DATABASE, &e);
-                ApiError::create(507, err::MSG_DATABASE, &e)
-            })?;
+        let opt_stream2_and_tags = stream_db.get_stream_and_tags_in_live(curr_user_id, stream_id).await.map_err(|e| {
+            error!("{}.{}; {}", 507, err::MSG_DATABASE, &e);
+            ApiError::create(507, err::MSG_DATABASE, &e)
+        })?;
 
         if let Some(stream2_and_tags) = opt_stream2_and_tags {
             let json = json!({ "id": stream2_and_tags.id, "title": &stream2_and_tags.title });
@@ -1391,7 +1453,8 @@ pub async fn put_toggle_state(
     };
 
     // Modify an entity (stream).
-    let opt_stream_and_tags = stream_db.modify_stream_and_tags(id, curr_user_id, modify_stream_and_tags)
+    let opt_stream_and_tags = stream_db
+        .modify_stream_and_tags(stream_id, curr_user_id, modify_stream_and_tags)
         .await
         .map_err(|e| {
             error!("{}.{}; {}", 507, err::MSG_DATABASE, &e);
@@ -1400,7 +1463,7 @@ pub async fn put_toggle_state(
 
     if opt_stream_and_tags.is_none() {
         // If a stream with the specified ID is not found for the current user, then return status 204.
-        return Ok(HttpResponse::NoContent().finish()) // 204
+        return Ok(HttpResponse::NoContent().finish()); // 204
     }
     let stream_and_tags = opt_stream_and_tags.unwrap();
     let stream_and_tags_dto = StreamAndTagsDto::from(stream_and_tags);
@@ -1415,7 +1478,7 @@ pub async fn put_toggle_state(
 ///
 /// One could call with following curl.
 /// ```text
-/// curl -i -X DELETE http://localhost:8080/api/streams/1
+/// curl -i -X DELETE http://127.0.0.1:8080/api/streams/1
 /// ```
 ///
 /// Return the deleted stream (`StreamAndTagsDto`) with status 200 or 204 (no content) if the stream is not found.
@@ -1424,38 +1487,31 @@ pub async fn put_toggle_state(
     responses(
         (status = 200, description = "The specified stream was deleted successfully.", body = StreamAndTagsDto),
         (status = 204, description = "The specified stream was not found."),
-        (status = 416, description = "Error parsing input parameter. `curl -i -X DELETE http://localhost:8080/api/streams/2a`",
-            body = ApiError, example = json!(ApiError::create(416, 
-                err::MSG_PARSING_TYPE_NOT_SUPPORTED, "`id` - invalid digit found in string (2a)"))),
-        (status = 507, description = "Database error.", body = ApiError, 
+        (status = 404, description = "Error parsing input parameter. `curl -i -X DELETE http://127.0.0.1:8080/api/streams/2a`",
+            body = ApiError, example = json!(ApiError::new(404, "can not parse \"2a\" to a u32"))),
+        (status = 507, description = "Database error.", body = ApiError,
             example = json!(ApiError::create(507, err::MSG_DATABASE, "Error while querying the database."))),
     ),
     params(("id", description = "Unique stream ID.")),
     security(("bearer_auth" = [])),
 )]
 // DELETE /api/streams/{id}
-#[rustfmt::skip]
 #[delete("/api/streams/{id}", wrap = "RequireAuth::allowed_roles(RequireAuth::all_roles())")]
 pub async fn delete_stream_and_tags(
     authenticated: Authenticated,
     config_strm: web::Data<config_strm::ConfigStrm>,
     stream_db: web::Data<StreamDbApp>,
-    request: actix_web::HttpRequest,
+    stream_id: web::Path<u32>,
 ) -> actix_web::Result<HttpResponse, ApiError> {
     // Get current user details.
     let user = authenticated.deref();
     let curr_user_id = user.id;
 
     // Get data from request.
-    let id_str = request.match_info().query("id").to_string();
-    let id = parser::parse_i32(&id_str).map_err(|e| {
-        let msg = format!("`{}` - {}", "id", &e);
-        error!("{}.{}; {}", 416, err::MSG_PARSING_TYPE_NOT_SUPPORTED, &msg);
-        ApiError::create(416, err::MSG_PARSING_TYPE_NOT_SUPPORTED, &msg) // 416
-    })?;
+    let stream_id: i32 = stream_id.into_inner().try_into().unwrap();
 
     // Delete an entity (stream, tags).
-    let opt_stream_and_tags = stream_db.delete_stream_and_tags(id, curr_user_id).await.map_err(|e| {
+    let opt_stream_and_tags = stream_db.delete_stream_and_tags(stream_id, curr_user_id).await.map_err(|e| {
         error!("{}.{}; {}", 507, err::MSG_DATABASE, &e);
         ApiError::create(507, err::MSG_DATABASE, &e) // 507
     })?;
