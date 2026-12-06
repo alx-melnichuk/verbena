@@ -27,10 +27,9 @@ vrb_db = { workspace = true }
 vrb_tools = { workspace = true }
 
 [features]
-default = ["test", "mockdata"]
+# default = ["test", "mockdata"]
 test=[]
 mockdata = []
 
 [dev-dependencies]
 vrb_authent = { version = "0.5", path="../vrb_authent", features = ["mockdata"] }
-
