@@ -70,10 +70,16 @@ pub async fn server_run(pg_pool_opt: Option<PgPool>) -> std::io::Result<()> {
         }
     };
     let pool_options = db_pool.options();
-    eprintln!("db_pool_db.max_conn: {}", pool_options.get_max_connections());
+    eprintln!("db_pool.max_conn: {}", pool_options.get_max_connections());
 
     // Execute all unapplied migrations for a given migration source
     let _ = db::run_migration_db(&db_pool).await;
+
+    let num_workers = config_app.app_num_workers.unwrap_or_default();
+    let worker_count = std::thread::available_parallelism()?.get();
+    #[rustfmt::skip]
+    let workers = if 0 < num_workers && num_workers <= worker_count { num_workers } else { 0 };
+    eprintln!("workers: {}", workers);
 
     let config_app2 = config_app.clone();
     #[rustfmt::skip]
@@ -88,21 +94,22 @@ pub async fn server_run(pg_pool_opt: Option<PgPool>) -> std::io::Result<()> {
         // Adding data for the controller of "vrb_authent" library.
         //   Addendum: ConfigJwt, UserDb, UserRegistrDb, UserRecoveryDb.
         //   Use: ConfigApp, ConfigSmtp, mailer.
-        app = app.configure(vrb_authent::configure_data_and_server(&db_pool));
+        app = app.configure(|config| vrb_authent::configure_data_and_server(config, &db_pool));
 
         // Adding data for the controller of "vrb_profiles" library.
         //   Addendum: ConfigPrfl, ProfileDb.
         //   Use: UserDb, UserRegistrDb.
-        app = app.configure(vrb_profiles::configure_data_and_server(&db_pool));
+        // app = app.configure(vrb_profiles::configure_data_and_server(&db_pool));
+        app = app.configure(|config| vrb_profiles::configure_data_and_server(config, &db_pool));
 
         // Adding data for the controller of "vrb_streams" library.
         //   Addendum: ConfigStrm, StreamDb.
-        app = app.configure(vrb_streams::configure_data_and_server(&db_pool));
+        app = app.configure(|config| vrb_streams::configure_data_and_server(config, &db_pool));
 
         // Adding data for the controller of "vrb_chats" library.
         //   Addendum: ConfigJwt, ChatMessageDb.
         //   Use: ConfigJwt, UserDb.
-        app = app.configure(vrb_chats::configure_data_and_server(&db_pool));
+        app = app.configure(|config| vrb_chats::configure_data_and_server(config , &db_pool));
 
         app
     });
@@ -111,15 +118,11 @@ pub async fn server_run(pg_pool_opt: Option<PgPool>) -> std::io::Result<()> {
         srv = srv.bind(&app_url)?;
     } else {
         #[rustfmt::skip]
-        let builder =
-            ssl_acceptor::create_ssl_acceptor_builder(&config_app.app_certificate, &config_app.app_private_key);
+        let builder = ssl_acceptor::create_ssl_acceptor_builder(&config_app.app_certificate, &config_app.app_private_key);
         srv = srv.bind_openssl(&app_url, builder)?;
     }
 
-    if let Some(num_workers) = config_app.app_num_workers {
-        let worker_count = std::thread::available_parallelism()?.get();
-        #[rustfmt::skip]
-        let workers = if num_workers > worker_count { worker_count } else { num_workers };
+    if workers > 0 {
         srv = srv.workers(workers);
     }
 
