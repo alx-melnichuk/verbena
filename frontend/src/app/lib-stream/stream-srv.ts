@@ -7,8 +7,12 @@ import { StringDateTime } from "../common/string-date-time";
 import { Uri } from "../common/uri";
 import { HttpParamsUtil } from "../utils/http-params.util";
 import {
-    SearchStreamAndTagsDto, StreamDto, StreamDtoUtil, PageStreamAndTagsDto, StreamState, UpdateStreamFileDto,
-    SearchStreamTagDto, PageStreamTagDto
+    PageStreamAndTagsDto,
+    PageStreamTagDto,
+    SearchStreamAndTagsDto,
+    SearchStreamTagDto,
+    StreamDto, StreamDtoUtil,
+    StreamState, UpdateStreamFileDto
 } from "./stream-dto";
 
 @Injectable({
@@ -23,7 +27,7 @@ export class StreamSrv {
      * @ type get
      * @ access public
      */
-    public getStreamsPopularTags(search: SearchStreamTagDto): Promise<PageStreamTagDto | HttpErrorResponse> {
+    public async getStreamsPopularTags(search: SearchStreamTagDto): Promise<PageStreamTagDto | HttpErrorResponse> {
         const params: HttpParams = HttpParamsUtil.create(search);
         const url = Uri.appUri("appApi://streams_popural_tags");
         return lastValueFrom(this.http.get<PageStreamTagDto | HttpErrorResponse>(url, { params }));
@@ -37,7 +41,7 @@ export class StreamSrv {
      * @ required start, finish
      * @ access public
      */
-    public getCalendarStreamsByDate(
+    public async getCalendarStreamsByDate(
         userId: number, start: StringDateTime, finish: StringDateTime
     ): Promise<StringDateTime[] | HttpErrorResponse | undefined> {
         const params: HttpParams = HttpParamsUtil.create({ userId, start, finish });
@@ -45,7 +49,7 @@ export class StreamSrv {
         return lastValueFrom(this.http.get<StringDateTime[] | HttpErrorResponse>(url, { params }));
     }
 
-    public getStreamsByDate(
+    public async getStreamsByDate(
         userId: number, date: Date, page: number, limit: number
     ): Promise<PageStreamAndTagsDto | HttpErrorResponse> {
         const startDate: Date = new Date(date);
@@ -59,14 +63,14 @@ export class StreamSrv {
             starttime: startDate.toISOString(),
             finishtime: finishDate.toISOString(),
             page: (page != null && page > 0 ? page : 1), // default = 1;
-            limit: (limit != null && limit > 0 ? limit : 10), // Min(1) Max(100)        
+            limit: (limit != null && limit > 0 ? limit : 10), // Min(1) Max(100)
         };
         const params: HttpParams = HttpParamsUtil.create(searchStreamDto);
         const url = Uri.appUri("appApi://streams");
         return lastValueFrom(this.http.get<PageStreamAndTagsDto | HttpErrorResponse>(url, { params }));
     }
 
-    public getFutureStreamsByPage(
+    public async getFutureStreamsByPage(
         userId: number, starttime: Date, page: number, limit: number
     ): Promise<PageStreamAndTagsDto | HttpErrorResponse> {
         const searchStreamDto: SearchStreamAndTagsDto = {
@@ -74,14 +78,14 @@ export class StreamSrv {
             filter: "future",
             starttime: starttime.toISOString(),
             page: (page != null && page > 0 ? page : 1), // default = 1;
-            limit: (limit != null && limit > 0 ? limit : 10), // Min(1) Max(100)        
+            limit: (limit != null && limit > 0 ? limit : 10), // Min(1) Max(100)
         };
         const params: HttpParams = HttpParamsUtil.create(searchStreamDto);
         const url = Uri.appUri("appApi://streams");
         return lastValueFrom(this.http.get<PageStreamAndTagsDto | HttpErrorResponse>(url, { params }));
     }
 
-    public getPastStreamsByPage(
+    public async getPastStreamsByPage(
         userId: number, starttime: Date, page: number, limit: number
     ): Promise<PageStreamAndTagsDto | HttpErrorResponse> {
         const searchStreamDto: SearchStreamAndTagsDto = {
@@ -90,19 +94,19 @@ export class StreamSrv {
             starttime: starttime.toISOString(),
             sortDesc: true,
             page: (page != null && page > 0 ? page : 1), // default = 1;
-            limit: (limit != null && limit > 0 ? limit : 10), // Min(1) Max(100)        
+            limit: (limit != null && limit > 0 ? limit : 10), // Min(1) Max(100)
         };
         const params: HttpParams = HttpParamsUtil.create(searchStreamDto);
         const url = Uri.appUri("appApi://streams");
         return lastValueFrom(this.http.get<PageStreamAndTagsDto | HttpErrorResponse>(url, { params }));
     }
 
-    public getStreamsWithTagByPage(
+    public async getStreamsWithTagByPage(
         tag: string | null, live: boolean | undefined, page: number, limit: number
     ): Promise<PageStreamAndTagsDto | HttpErrorResponse> {
         const searchStreamDto: SearchStreamAndTagsDto = {
             page: (page != null && page > 0 ? page : 1), // default = 1;
-            limit: (limit != null && limit > 0 ? limit : 10), // Min(1) Max(100)        
+            limit: (limit != null && limit > 0 ? limit : 10), // Min(1) Max(100)
         };
         if (!!tag) {
             searchStreamDto.tag = tag;
@@ -128,7 +132,7 @@ export class StreamSrv {
      * - limit (number, 10 by default)
      * @ access public
      */
-    public getStreams(searchStreamDto: SearchStreamAndTagsDto): Promise<PageStreamAndTagsDto | HttpErrorResponse | undefined> {
+    public async getStreams(searchStreamDto: SearchStreamAndTagsDto): Promise<PageStreamAndTagsDto | HttpErrorResponse | undefined> {
         const params: HttpParams = HttpParamsUtil.create(searchStreamDto);
         const url = Uri.appUri("appApi://streams");
         return lastValueFrom(this.http.get<PageStreamAndTagsDto | HttpErrorResponse>(url, { params }));
@@ -141,7 +145,7 @@ export class StreamSrv {
      * @ required streamId
      * @ access public
      */
-    public getStream(id: number): Promise<StreamDto | HttpErrorResponse | undefined> {
+    public async getStream(id: number): Promise<StreamDto | HttpErrorResponse | undefined> {
         const url = Uri.appUri(`appApi://streams/${id}`);
         return lastValueFrom(this.http.get<StreamDto | HttpErrorResponse>(url))
             .then((response) => StreamDtoUtil.create(response as StreamDto));
@@ -155,7 +159,7 @@ export class StreamSrv {
      * @ required streamId
      * @ access protected
      */
-    public toggleStreamState(streamId: number, state: StreamState): Promise<StreamDto | HttpErrorResponse> {
+    public async toggleStreamState(streamId: number, state: StreamState): Promise<StreamDto | HttpErrorResponse> {
         if (state === StreamState.waiting) {
             return Promise.reject();
         }
@@ -172,7 +176,7 @@ export class StreamSrv {
      * @ required title, description
      * @ access protected
      */
-    public createStream(updateStreamFileDto: UpdateStreamFileDto): Promise<StreamDto | HttpErrorResponse | undefined> {
+    public async createStream(updateStreamFileDto: UpdateStreamFileDto): Promise<StreamDto | HttpErrorResponse | undefined> {
         const formData: FormData = new FormData();
         formData.set("title", updateStreamFileDto.title || "");
         if (!!updateStreamFileDto.descript) {
@@ -185,13 +189,16 @@ export class StreamSrv {
             formData.set("source", updateStreamFileDto.source);
         }
         if (!!updateStreamFileDto.tags) {
-            formData.set("tags", JSON.stringify(updateStreamFileDto.tags));
+            for (let idx = 0; idx < updateStreamFileDto.tags.length; idx++) {
+                formData.append("tags", updateStreamFileDto.tags[idx]);
+            }
         }
         if (!!updateStreamFileDto.logoFile) {
             formData.set("logofile", updateStreamFileDto.logoFile, updateStreamFileDto.logoFile.name);
         }
+        const headers = new HttpHeaders({ "enctype": "multipart/form-data" });
         const url = Uri.appUri("appApi://streams");
-        return lastValueFrom(this.http.post<StreamDto | HttpErrorResponse>(url, formData))
+        return lastValueFrom(this.http.post<StreamDto | HttpErrorResponse>(url, formData, { headers: headers }))
             .then((response) => StreamDtoUtil.create(response as StreamDto));
     }
 
@@ -203,17 +210,13 @@ export class StreamSrv {
      * @ required streamId
      * @ access protected
      */
-    public modifyStream(id: number, updateStreamFileDto: UpdateStreamFileDto): Promise<StreamDto | HttpErrorResponse | undefined> {
+    public async modifyStream(id: number, updateStreamFileDto: UpdateStreamFileDto): Promise<StreamDto | HttpErrorResponse | undefined> {
         const formData: FormData = new FormData();
         if (updateStreamFileDto.title != null) {
             formData.set("title", updateStreamFileDto.title);
         }
         if (updateStreamFileDto.descript != null) {
             formData.set("descript", updateStreamFileDto.descript);
-        }
-        if (updateStreamFileDto.logoFile !== undefined) {
-            const currFile: File = (updateStreamFileDto.logoFile !== null ? updateStreamFileDto.logoFile : new File([], "file"));
-            formData.set("logofile", currFile, currFile.name);
         }
         if (!!updateStreamFileDto.starttime) {
             formData.set("starttime", updateStreamFileDto.starttime);
@@ -222,7 +225,16 @@ export class StreamSrv {
             formData.set("source", updateStreamFileDto.source);
         }
         if (!!updateStreamFileDto.tags) {
-            formData.set("tags", JSON.stringify(updateStreamFileDto.tags));
+            for (let idx = 0; idx < updateStreamFileDto.tags.length; idx++) {
+                formData.append("tags", updateStreamFileDto.tags[idx]);
+            }
+        }
+        if (updateStreamFileDto.logoFile !== undefined) {
+            const currFile: File = (updateStreamFileDto.logoFile !== null
+                ? updateStreamFileDto.logoFile
+                : new File([], "file") // Transfer an empty file to delete the previously uploaded file.
+            );
+            formData.set("logofile", currFile, currFile.name);
         }
         const headers = new HttpHeaders({ "enctype": "multipart/form-data" });
         const url = Uri.appUri(`appApi://streams/${id}`);
@@ -237,7 +249,7 @@ export class StreamSrv {
      * @ required streamId
      * @ access protected
      */
-    public deleteStream(streamId: number): Promise<StreamDto | HttpErrorResponse | undefined> {
+    public async deleteStream(streamId: number): Promise<StreamDto | HttpErrorResponse | undefined> {
         const url = Uri.appUri(`appApi://streams/${streamId}`);
         return lastValueFrom(this.http.delete<StreamDto | HttpErrorResponse>(url))
             .then((response) => StreamDtoUtil.create(response as StreamDto));
@@ -268,5 +280,4 @@ export class StreamSrv {
             window.setTimeout(() => this.router.navigate([ROUTE_BROWSE_DETAILS, streamId]), 0);
         }
     }
-
 }
