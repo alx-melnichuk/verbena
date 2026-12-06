@@ -18,13 +18,13 @@ rust-version = "1.99.1"
 license = "MIT"
 
 [workspace.dependencies]
-actix = "0.13.5"
+actix = "0.13.6"
 actix-broker = "0.4.4"
 actix-cors = "0.7.2"
-actix-files = "0.7.3"
-actix-multipart = "0.8.5"
+actix-files = "0.7.5"
+actix-multipart = "0.8.9"
 actix-multipart-test = "0.0.3" # To test a web form with data and a file.
-actix-web = { version = "4.18.1", features = ["openssl"] }
+actix-web = { version = "4.20.0", features = ["openssl"] }
 actix-web-actors = "4.3.1"
 argon2 = "0.6.0"
 chrono = { version = "0.4.45", features = ["serde"] }
@@ -58,7 +58,7 @@ vrb_streams = { version = "0.5", path="./vrb_streams" }
 vrb_tools = { version = "0.5", path="./vrb_tools" }
 
 [profile.dev]
-debug = 1
+debug = true
 
 [profile.dev.package.sqlx-macros]
 opt-level = 3
