@@ -87,9 +87,10 @@ use vrb_streams::{stream_controller, stream_models};
             profile_models::UserProfileDto,
             profile_models::UserProfileMiniDto,         // ::get_profile_mini_by_id
             profile_models::ProfileConfigDto,           // ::get_profile_config
-            profile_models::ModifyUserProfileDto,       // ::put_profile,
-            profile_models::NewPasswordUserProfileDto,  // ::put_profile_new_password,
-            
+            profile_controller::ModifyUserProfileForm,  // ::put_profile
+            profile_models::ModifyUserProfileDto,       // ::put_profile
+            profile_models::NewPasswordUserProfileDto,  // ::put_profile_new_password
+
             // stream_controller
             enm_stream_state::StreamState,
             // ::get_stream_and_tags_by_id, ::post_stream_and_tags, ::put_stream_and_tags, ::put_toggle_state
@@ -100,7 +101,9 @@ use vrb_streams::{stream_controller, stream_models};
             stream_models::SearchStreamDateDto,        // ::get_streams_calendar
             stream_models::SearchStreamTagDto,         // ::get_stream_popural_tags
             stream_models::PageStreamTagDto,           // ::get_stream_popural_tags
+            stream_controller::CreateStreamForm,       // ::post_stream_and_tags
             stream_models::CreateStreamAndTagsDto,     // ::post_stream_and_tags
+            stream_controller::ModifyStreamForm,       // ::put_stream_and_tags
             stream_models::ModifyStreamAndTagsDto,     // ::put_stream_and_tags
             stream_models::ToggleStreamStateDto,       // ::put_toggle_state
 
