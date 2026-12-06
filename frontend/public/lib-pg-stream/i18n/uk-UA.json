@@ -43,6 +43,8 @@
   "panel-stream-event": {
     "btn-edit": "Редагувати"
   },
+  "413.file_too_large": "Розмір файлу більший за максимальний {{invalidFileSize.maxFileSize}}.",
+  "415.invalid_file_type": "Тип файлу завантаження MIME ({{invalidFileType.actualFileType}}) відсутній у списку доступних ({{invalidFileType.validFileType}}).",
   "416.parsing_type_not_supported": "Тип даних не підтримується під час аналізу.",
   "417.title:required" : "Поле \"{{title}}\" обов'язкове.",
   "417.title:minlength": "Поле \"{{title}}\" має містити принаймні {{ minlength.requiredLength }} символів.",
