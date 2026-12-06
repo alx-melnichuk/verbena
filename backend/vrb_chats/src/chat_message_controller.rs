@@ -35,26 +35,24 @@ use crate::{
 // 403 Access denied - insufficient user rights.
 pub const MSG_MODIFY_ANOTHER_USERS_CHAT_MESSAGE: &str = "modify_another_users_chat_message";
 
-pub fn configure() -> impl FnOnce(&mut web::ServiceConfig) {
-    |config: &mut web::ServiceConfig| {
-        config
-            // GET /api/chat_messages
-            .service(get_chat_message)
-            // POST /api/chat_messages
-            .service(post_chat_message)
-            // PUT /api/chat_messages/{id}
-            .service(put_chat_message)
-            // DELETE /api/chat_messages/{id}
-            .service(delete_chat_message)
-            // GET /api/blocked_users/nicknames/
-            .service(get_blocked_users_names)
-            // GET /api/blocked_users
-            .service(get_blocked_users)
-            // POST /api/blocked_users
-            .service(post_blocked_user)
-            // DELETE /api/blocked_users
-            .service(delete_blocked_user);
-    }
+pub fn configure(config: &mut web::ServiceConfig) {
+    config
+        // GET /api/chat_messages
+        .service(get_chat_message)
+        // POST /api/chat_messages
+        .service(post_chat_message)
+        // PUT /api/chat_messages/{id}
+        .service(put_chat_message)
+        // DELETE /api/chat_messages/{id}
+        .service(delete_chat_message)
+        // GET /api/blocked_users/nicknames/
+        .service(get_blocked_users_names)
+        // GET /api/blocked_users
+        .service(get_blocked_users)
+        // POST /api/blocked_users
+        .service(post_blocked_user)
+        // DELETE /api/blocked_users
+        .service(delete_blocked_user);
 }
 
 fn get_ch_msgs(start: u16, finish: u16) -> Vec<ChatMessageDto> {
