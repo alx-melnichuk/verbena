@@ -118,16 +118,16 @@ pub mod impls {
                 FROM modify_user_profile($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) \
                 LIMIT 1",
             )
-            .bind(user_id)
-            .bind(nickname)
-            .bind(email)
-            .bind(modify_profile.password)
-            .bind(modify_profile.role)
-            .bind(avatar)
-            .bind(modify_profile.descript)
-            .bind(modify_profile.theme)
-            .bind(modify_profile.locale)
-            .bind(modify_profile.settings)
+            .bind(user_id) // $1
+            .bind(nickname) // $2
+            .bind(email) // $3
+            .bind(modify_profile.password) // $4
+            .bind(modify_profile.role) // $5
+            .bind(avatar) // $6
+            .bind(modify_profile.descript) // $7
+            .bind(modify_profile.theme) // $8
+            .bind(modify_profile.locale) // $9
+            .bind(modify_profile.settings) // $10
             .fetch_optional(&self.db_pool)
             .await
             .map_err(|e| format!("modify_user_profile: {}", e.to_string()))?;
