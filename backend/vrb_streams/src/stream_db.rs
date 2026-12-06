@@ -137,18 +137,18 @@ pub mod impls {
                 FROM modify_stream_and_stream_tag($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) \
                 LIMIT 1",
             )
-            .bind(id)
-            .bind(user_id)
-            .bind(modify_stream.title)
-            .bind(modify_stream.descript)
-            .bind(modify_stream.logo)
-            .bind(modify_stream.starttime)
-            .bind(modify_stream.state)
-            .bind(modify_stream.started)
-            .bind(modify_stream.paused)
-            .bind(modify_stream.stopped)
-            .bind(modify_stream.source)
-            .bind(modify_stream.tags)
+            .bind(id) // $1
+            .bind(user_id) // $2
+            .bind(modify_stream.title) // $3
+            .bind(modify_stream.descript) // $4
+            .bind(modify_stream.logo) // $5
+            .bind(modify_stream.starttime) // $6
+            .bind(modify_stream.state) // $7
+            .bind(modify_stream.started) // $8
+            .bind(modify_stream.paused) // $9
+            .bind(modify_stream.stopped) // $10
+            .bind(modify_stream.source) // $11
+            .bind(modify_stream.tags) // $12
             .fetch_optional(&self.db_pool)
             .await
             .map_err(|e| format!("modify_stream_and_stream_tag: {}", e.to_string()))?;
@@ -624,7 +624,7 @@ pub mod tests {
             ]
         }
         pub fn create_stream(idx: u8, user_id: i32, title: &str, tags: &str, starttime: DateTime<Utc>) -> StreamAndTags {
-            let tags1: Vec<String> = tags.split(',').map(|val| val.to_string()).collect();
+            let tags1: Vec<&str> = tags.split(',').collect();
             let stream = StreamAndTags::new(STREAM_ID + i32::from(idx), user_id, title, starttime, &tags1);
             stream
         }
