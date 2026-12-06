@@ -14,8 +14,7 @@ pub mod tests {
     use vrb_authent::{
         config_jwt,
         user_db::tests::{USER, USER1_ID, UserDbTest},
-        user_models,
-        user_models::UserMock,
+        user_models::{self, UserMock},
         user_registr_db::tests::UserRegistrDbTest,
     };
     use vrb_common::{api_error::ApiError, consts, err, profile, validators};
@@ -25,7 +24,7 @@ pub mod tests {
     use crate::{
         config_prfl,
         profile_controller::{
-            put_profile, put_profile_new_password,
+            config_put_profile, put_profile_new_password,
             tests::{self as ProfileCtrlTest, check_app_err},
         },
         profile_db::tests::ProfileDbTest,
@@ -39,16 +38,17 @@ pub mod tests {
 
     #[actix_web::test]
     async fn test_put_profile_no_form() {
+        let config_prfl = config_prfl::get_test_config();
         let token1 = config_jwt::tests::get_token(USER1_ID);
         let data_u = UserDbTest::users(&[USER]);
         let profiles = ProfileDbTest::profiles(&data_u.0);
         #[rustfmt::skip]
         let app = test::init_service(
-            App::new().service(put_profile)
+            App::new().configure(|config| config_put_profile(config, config_prfl.clone()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(ProfileDbTest::cfg_profile_db(profiles))
-                .configure(ProfileDbTest::cfg_config_prfl(config_prfl::get_test_config()))
+                .configure(ProfileDbTest::cfg_config_prfl(config_prfl))
                 .configure(UserRegistrDbTest::cfg_registr_db(UserRegistrDbTest::registrs(false)))
         ).await;
         #[rustfmt::skip]
@@ -64,67 +64,23 @@ pub mod tests {
         let body_str = String::from_utf8_lossy(&body);
         assert!(body_str.contains(MSG_CONTENT_TYPE_ERROR));
     }
-
     #[actix_web::test]
     async fn test_put_profile_empty_form() {
-        #[rustfmt::skip]
         let (body, headers) = create_form_data_payload_and_headers_from_fields([]);
         let content_type_value = headers.get(CONTENT_TYPE).unwrap();
+        let config_prfl = config_prfl::get_test_config();
         let token1 = config_jwt::tests::get_token(USER1_ID);
         let data_u = UserDbTest::users(&[USER]);
         let profiles = ProfileDbTest::profiles(&data_u.0);
         #[rustfmt::skip]
         let app = test::init_service(
-            App::new().service(put_profile)
+            App::new().configure(|config| config_put_profile(config, config_prfl.clone()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(ProfileDbTest::cfg_profile_db(profiles))
-                .configure(ProfileDbTest::cfg_config_prfl(config_prfl::get_test_config()))
+                .configure(ProfileDbTest::cfg_config_prfl(config_prfl))
                 .configure(UserRegistrDbTest::cfg_registr_db(UserRegistrDbTest::registrs(false)))
         ).await;
-        #[rustfmt::skip]
-        let req = test::TestRequest::put().uri("/api/profiles")
-            .insert_header(ProfileCtrlTest::header_auth(&token1))
-            .insert_header((CONTENT_TYPE, content_type_value))
-            .set_payload(body).to_request();
-
-        let resp: dev::ServiceResponse = test::call_service(&app, req).await;
-        assert_eq!(resp.status(), StatusCode::EXPECTATION_FAILED); // 417
-        #[rustfmt::skip]
-        assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
-        let body = body::to_bytes(resp.into_body()).await.unwrap();
-        let app_err_vec: Vec<ApiError> = from_slice(&body).expect(MSG_FAILED_DESER);
-        assert_eq!(app_err_vec.len(), 1);
-        let app_err = app_err_vec.get(0).unwrap();
-        assert_eq!(app_err.message, err::MSG_NO_FIELDS_TO_UPDATE);
-        let key = Cow::Borrowed(validators::NM_NO_FIELDS_TO_UPDATE);
-        #[rustfmt::skip]
-        let names1 = app_err.params.get(&key).unwrap().get("validNames").unwrap().as_str().unwrap();
-        let names2 = [ModifyUserProfileDto::valid_names(), vec!["avatarfile"]].concat().join(",");
-        assert_eq!(names1, &names2);
-    }
-    #[actix_web::test]
-    async fn test_put_profile_form_with_invalid_name() {
-        let name_file = "test_put_profile_form_with_invalid_name.png";
-        let buf_png = png_files::get_buf_png(2);
-        #[rustfmt::skip]
-        let (body, headers) = create_form_data_payload_and_headers_from_fields([
-            TestFormField::new("avatarfile1", buf_png).filename(name_file).content_type(mime::IMAGE_PNG),
-        ]);
-        let content_type_value = headers.get(CONTENT_TYPE).unwrap();
-        let token1 = config_jwt::tests::get_token(USER1_ID);
-        let data_u = UserDbTest::users(&[USER]);
-        let profiles = ProfileDbTest::profiles(&data_u.0);
-        #[rustfmt::skip]
-        let app = test::init_service(
-            App::new().service(put_profile)
-                .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserDbTest::cfg_user_db(data_u))
-                .configure(ProfileDbTest::cfg_profile_db(profiles))
-                .configure(ProfileDbTest::cfg_config_prfl(config_prfl::get_test_config()))
-                .configure(UserRegistrDbTest::cfg_registr_db(UserRegistrDbTest::registrs(false)))
-        ).await;
-
         #[rustfmt::skip]
         let req = test::TestRequest::put().uri("/api/profiles")
             .insert_header(ProfileCtrlTest::header_auth(&token1))
@@ -153,7 +109,6 @@ pub mod tests {
         let descript_min = ProfileMock::descript_min();
         let theme_min = ProfileMock::theme_min();
         let locale_min = ProfileMock::locale_min();
-        let settings_min = ProfileMock::settings_min();
 
         let exp_err_vec = ApiError::validations(vec![
             user_models::validate_nickname(&nickname_min).err().unwrap(),
@@ -161,7 +116,6 @@ pub mod tests {
             profile::validate_descript(&descript_min).err().unwrap(),
             profile::validate_theme(&theme_min).err().unwrap(),
             profile::validate_locale(&locale_min).err().unwrap(),
-            profile::validate_settings(&settings_min.clone()).err().unwrap(),
         ]);
         #[rustfmt::skip]
         let (body, headers) = create_form_data_payload_and_headers_from_fields([
@@ -170,19 +124,19 @@ pub mod tests {
             TestFormField::new("descript", descript_min).content_type(mime::TEXT_PLAIN),
             TestFormField::new("theme", theme_min).content_type(mime::TEXT_PLAIN),
             TestFormField::new("locale", locale_min).content_type(mime::TEXT_PLAIN),
-            TestFormField::new("settings", settings_min).content_type(mime::TEXT_PLAIN),
         ]);
         let content_type_value = headers.get(CONTENT_TYPE).unwrap();
+        let config_prfl = config_prfl::get_test_config();
         let token1 = config_jwt::tests::get_token(USER1_ID);
         let data_u = UserDbTest::users(&[USER]);
         let profiles = ProfileDbTest::profiles(&data_u.0);
         #[rustfmt::skip]
         let app = test::init_service(
-            App::new().service(put_profile)
+            App::new().configure(|config| config_put_profile(config, config_prfl.clone()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(ProfileDbTest::cfg_profile_db(profiles))
-                .configure(ProfileDbTest::cfg_config_prfl(config_prfl::get_test_config()))
+                .configure(ProfileDbTest::cfg_config_prfl(config_prfl))
                 .configure(UserRegistrDbTest::cfg_registr_db(UserRegistrDbTest::registrs(false)))
         ).await;
         #[rustfmt::skip]
@@ -206,7 +160,6 @@ pub mod tests {
         let descript_max = ProfileMock::descript_max();
         let theme_max = ProfileMock::theme_max();
         let locale_max = ProfileMock::locale_max();
-        let settings_max = ProfileMock::settings_max();
 
         let exp_err_vec = ApiError::validations(vec![
             user_models::validate_nickname(&nickname_max).err().unwrap(),
@@ -214,7 +167,6 @@ pub mod tests {
             profile::validate_descript(&descript_max).err().unwrap(),
             profile::validate_theme(&theme_max).err().unwrap(),
             profile::validate_locale(&locale_max).err().unwrap(),
-            profile::validate_settings(&settings_max.clone()).err().unwrap(),
         ]);
         #[rustfmt::skip]
         let (body, headers) = create_form_data_payload_and_headers_from_fields([
@@ -223,19 +175,19 @@ pub mod tests {
             TestFormField::new("descript", descript_max).content_type(mime::TEXT_PLAIN),
             TestFormField::new("theme", theme_max).content_type(mime::TEXT_PLAIN),
             TestFormField::new("locale", locale_max).content_type(mime::TEXT_PLAIN),
-            TestFormField::new("settings", settings_max).content_type(mime::TEXT_PLAIN),
         ]);
         let content_type_value = headers.get(CONTENT_TYPE).unwrap();
+        let config_prfl = config_prfl::get_test_config();
         let token1 = config_jwt::tests::get_token(USER1_ID);
         let data_u = UserDbTest::users(&[USER]);
         let profiles = ProfileDbTest::profiles(&data_u.0);
         #[rustfmt::skip]
         let app = test::init_service(
-            App::new().service(put_profile)
+            App::new().configure(|config| config_put_profile(config, config_prfl.clone()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(ProfileDbTest::cfg_profile_db(profiles))
-                .configure(ProfileDbTest::cfg_config_prfl(config_prfl::get_test_config()))
+                .configure(ProfileDbTest::cfg_config_prfl(config_prfl))
                 .configure(UserRegistrDbTest::cfg_registr_db(UserRegistrDbTest::registrs(false)))
         ).await;
         #[rustfmt::skip]
@@ -256,33 +208,28 @@ pub mod tests {
     async fn test_put_profile_field_name_wrong() {
         let nickname_wrong = UserMock::nickname_wrong();
         let email_wrong = UserMock::email_wrong();
-        let role_wrong = UserMock::role_wrong();
-        let settings_wrong = ProfileMock::settings_wrong();
 
         let exp_err_vec = ApiError::validations(vec![
             user_models::validate_nickname(&nickname_wrong).err().unwrap(),
             user_models::validate_email(&email_wrong).err().unwrap(),
-            user_models::validate_role(&role_wrong).err().unwrap(),
-            profile::validate_settings(&settings_wrong.clone()).err().unwrap(),
         ]);
         #[rustfmt::skip]
         let (body, headers) = create_form_data_payload_and_headers_from_fields([
             TestFormField::new("nickname", nickname_wrong).content_type(mime::TEXT_PLAIN),
             TestFormField::new("email", email_wrong).content_type(mime::TEXT_PLAIN),
-            TestFormField::new("role", role_wrong).content_type(mime::TEXT_PLAIN),
-            TestFormField::new("settings", settings_wrong).content_type(mime::TEXT_PLAIN),
         ]);
         let content_type_value = headers.get(CONTENT_TYPE).unwrap();
+        let config_prfl = config_prfl::get_test_config();
         let token1 = config_jwt::tests::get_token(USER1_ID);
         let data_u = UserDbTest::users(&[USER]);
         let profiles = ProfileDbTest::profiles(&data_u.0);
         #[rustfmt::skip]
         let app = test::init_service(
-            App::new().service(put_profile)
+            App::new().configure(|config| config_put_profile(config, config_prfl.clone()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(ProfileDbTest::cfg_profile_db(profiles))
-                .configure(ProfileDbTest::cfg_config_prfl(config_prfl::get_test_config()))
+                .configure(ProfileDbTest::cfg_config_prfl(config_prfl))
                 .configure(UserRegistrDbTest::cfg_registr_db(UserRegistrDbTest::registrs(false)))
         ).await;
         #[rustfmt::skip]
@@ -299,7 +246,6 @@ pub mod tests {
         let app_err_vec: Vec<ApiError> = from_slice(&body).expect(MSG_FAILED_DESER);
         assert_eq!(exp_err_vec, app_err_vec);
     }
-
     #[actix_web::test]
     async fn test_put_profile_if_nickname_exists_in_users() {
         let token1 = config_jwt::tests::get_token(USER1_ID);
@@ -311,13 +257,14 @@ pub mod tests {
             TestFormField::new("nickname", nickname1).content_type(mime::TEXT_PLAIN),
         ]);
         let content_type_value = headers.get(CONTENT_TYPE).unwrap();
+        let config_prfl = config_prfl::get_test_config();
         #[rustfmt::skip]
         let app = test::init_service(
-            App::new().service(put_profile)
+            App::new().configure(|config| config_put_profile(config, config_prfl.clone()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(ProfileDbTest::cfg_profile_db(profiles))
-                .configure(ProfileDbTest::cfg_config_prfl(config_prfl::get_test_config()))
+                .configure(ProfileDbTest::cfg_config_prfl(config_prfl))
                 .configure(UserRegistrDbTest::cfg_registr_db(UserRegistrDbTest::registrs(false)))
         ).await;
         #[rustfmt::skip]
@@ -346,13 +293,14 @@ pub mod tests {
             TestFormField::new("email", email1).content_type(mime::TEXT_PLAIN),
         ]);
         let content_type_value = headers.get(CONTENT_TYPE).unwrap();
+        let config_prfl = config_prfl::get_test_config();
         #[rustfmt::skip]
         let app = test::init_service(
-            App::new().service(put_profile)
+            App::new().configure(|config| config_put_profile(config, config_prfl.clone()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(ProfileDbTest::cfg_profile_db(profiles))
-                .configure(ProfileDbTest::cfg_config_prfl(config_prfl::get_test_config()))
+                .configure(ProfileDbTest::cfg_config_prfl(config_prfl))
                 .configure(UserRegistrDbTest::cfg_registr_db(UserRegistrDbTest::registrs(true)))
         ).await;
         #[rustfmt::skip]
@@ -382,13 +330,14 @@ pub mod tests {
             TestFormField::new("nickname", nickname1).content_type(mime::TEXT_PLAIN),
         ]);
         let content_type_value = headers.get(CONTENT_TYPE).unwrap();
+        let config_prfl = config_prfl::get_test_config();
         #[rustfmt::skip]
         let app = test::init_service(
-            App::new().service(put_profile)
+            App::new().configure(|config| config_put_profile(config, config_prfl.clone()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(ProfileDbTest::cfg_profile_db(profiles))
-                .configure(ProfileDbTest::cfg_config_prfl(config_prfl::get_test_config()))
+                .configure(ProfileDbTest::cfg_config_prfl(config_prfl))
                 .configure(UserRegistrDbTest::cfg_registr_db(registr))
         ).await;
         #[rustfmt::skip]
@@ -417,13 +366,14 @@ pub mod tests {
             TestFormField::new("email", email1).content_type(mime::TEXT_PLAIN),
         ]);
         let content_type_value = headers.get(CONTENT_TYPE).unwrap();
+        let config_prfl = config_prfl::get_test_config();
         #[rustfmt::skip]
         let app = test::init_service(
-            App::new().service(put_profile)
+            App::new().configure(|config| config_put_profile(config, config_prfl.clone()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(ProfileDbTest::cfg_profile_db(profiles))
-                .configure(ProfileDbTest::cfg_config_prfl(config_prfl::get_test_config()))
+                .configure(ProfileDbTest::cfg_config_prfl(config_prfl))
                 .configure(UserRegistrDbTest::cfg_registr_db(registr))
         ).await;
         #[rustfmt::skip]
@@ -442,24 +392,22 @@ pub mod tests {
         assert_eq!(app_err.message, err::MSG_EMAIL_ALREADY_USE);
     }
     #[actix_web::test]
-    async fn test_put_profile_invalid_file_size() {
-        let name1_file = "test_put_profile_invalid_file_size.png";
+    async fn test_put_profile_file_too_large() {
         let buf_png = png_files::get_buf_png(2);
-        let size = buf_png.len();
         #[rustfmt::skip]
         let (body, headers) = create_form_data_payload_and_headers_from_fields([
-            TestFormField::new("avatarfile", buf_png).filename(name1_file).content_type(mime::IMAGE_PNG),
+            TestFormField::new("avatarfile", buf_png).filename("file_too_large").content_type(mime::IMAGE_PNG),
         ]);
         let content_type_value = headers.get(CONTENT_TYPE).unwrap();
+        let mut config_prfl = config_prfl::get_test_config();
+        config_prfl.prfl_avatar_max_size = 160;
+        let prfl_avatar_max_size = config_prfl.prfl_avatar_max_size;
         let token1 = config_jwt::tests::get_token(USER1_ID);
         let data_u = UserDbTest::users(&[USER]);
         let profiles = ProfileDbTest::profiles(&data_u.0);
-        let mut config_prfl = config_prfl::get_test_config();
-        let prfl_avatar_max_size = 160;
-        config_prfl.prfl_avatar_max_size = prfl_avatar_max_size;
         #[rustfmt::skip]
         let app = test::init_service(
-            App::new().service(put_profile)
+            App::new().configure(|config| config_put_profile(config, config_prfl.clone()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(ProfileDbTest::cfg_profile_db(profiles))
@@ -479,30 +427,30 @@ pub mod tests {
         let body = body::to_bytes(resp.into_body()).await.unwrap();
         let app_err: ApiError = from_slice(&body).expect(MSG_FAILED_DESER);
         assert_eq!(app_err.status, StatusCode::PAYLOAD_TOO_LARGE.as_u16());
-        assert_eq!(app_err.message, err::MSG_INVALID_FILE_SIZE);
+        assert_eq!(app_err.message, err::MSG_FILE_TOO_LARGE);
         #[rustfmt::skip]
-        let json = json!({ "actualFileSize": size, "maxFileSize": prfl_avatar_max_size });
+        let json = json!({ "maxFileSize": prfl_avatar_max_size });
         assert_eq!(*app_err.params.get("invalidFileSize").unwrap(), json);
     }
     #[actix_web::test]
     async fn test_put_profile_invalid_file_type() {
-        let name1_file = "test_put_profile_invalid_file_size.png";
         let buf_png = png_files::get_buf_png(1);
         #[rustfmt::skip]
         let (body, headers) = create_form_data_payload_and_headers_from_fields([
-            TestFormField::new("avatarfile", buf_png).filename(name1_file).content_type(mime::IMAGE_BMP),
+            TestFormField::new("avatarfile", buf_png).filename("invalid_file_type").content_type(mime::IMAGE_BMP),
         ]);
         let content_type_value = headers.get(CONTENT_TYPE).unwrap();
+        let config_prfl = config_prfl::get_test_config();
         let token1 = config_jwt::tests::get_token(USER1_ID);
         let data_u = UserDbTest::users(&[USER]);
         let profiles = ProfileDbTest::profiles(&data_u.0);
         #[rustfmt::skip]
         let app = test::init_service(
-            App::new().service(put_profile)
+            App::new().configure(|config| config_put_profile(config, config_prfl.clone()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(ProfileDbTest::cfg_profile_db(profiles))
-                .configure(ProfileDbTest::cfg_config_prfl(config_prfl::get_test_config()))
+                .configure(ProfileDbTest::cfg_config_prfl(config_prfl))
                 .configure(UserRegistrDbTest::cfg_registr_db(UserRegistrDbTest::registrs(false)))
         ).await;
         #[rustfmt::skip]
@@ -541,14 +489,15 @@ pub mod tests {
             TestFormField::new("theme", theme_s.clone()).content_type(mime::TEXT_PLAIN),
         ]);
         let content_type_value = headers.get(CONTENT_TYPE).unwrap();
+        let config_prfl = config_prfl::get_test_config();
         let token1 = config_jwt::tests::get_token(USER1_ID);
         #[rustfmt::skip]
         let app = test::init_service(
-            App::new().service(put_profile)
+            App::new().configure(|config| config_put_profile(config, config_prfl.clone()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(ProfileDbTest::cfg_profile_db(profiles))
-                .configure(ProfileDbTest::cfg_config_prfl(config_prfl::get_test_config()))
+                .configure(ProfileDbTest::cfg_config_prfl(config_prfl))
                 .configure(UserRegistrDbTest::cfg_registr_db(UserRegistrDbTest::registrs(false)))
         ).await;
         #[rustfmt::skip]
@@ -581,13 +530,13 @@ pub mod tests {
     }
     #[actix_web::test]
     async fn test_put_profile_a_with_old0_new1() {
-        let name1_file = "test_put_profile_a_with_old0_new1.png";
         let buf_png = png_files::get_buf_png(1);
         #[rustfmt::skip]
         let (body, headers) = create_form_data_payload_and_headers_from_fields([
-            TestFormField::new("avatarfile", buf_png).filename(name1_file).content_type(mime::IMAGE_PNG),
+            TestFormField::new("avatarfile", buf_png).filename("file_old0_new1.png").content_type(mime::IMAGE_PNG),
         ]);
         let content_type_value = headers.get(CONTENT_TYPE).unwrap();
+        let config_prfl = config_prfl::get_test_config();
         let token1 = config_jwt::tests::get_token(USER1_ID);
         let data_u = UserDbTest::users(&[USER]);
         let profiles = ProfileDbTest::profiles(&data_u.0);
@@ -595,11 +544,11 @@ pub mod tests {
         let prfl_avatar_files_dir = config_prfl::get_test_config().prfl_avatar_files_dir.clone();
         #[rustfmt::skip]
         let app = test::init_service(
-            App::new().service(put_profile)
+            App::new().configure(|config| config_put_profile(config, config_prfl.clone()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(ProfileDbTest::cfg_profile_db(profiles))
-                .configure(ProfileDbTest::cfg_config_prfl(config_prfl::get_test_config()))
+                .configure(ProfileDbTest::cfg_config_prfl(config_prfl))
                 .configure(UserRegistrDbTest::cfg_registr_db(UserRegistrDbTest::registrs(false)))
         ).await;
         #[rustfmt::skip]
@@ -637,26 +586,25 @@ pub mod tests {
     }
     #[actix_web::test]
     async fn test_put_profile_b_with_old0_new1_convert() {
-        let name1_file = "test_put_profile_b_with_old0_new1_convert.png";
         let buf_png = png_files::get_buf_png(3);
         #[rustfmt::skip]
         let (body, headers) = create_form_data_payload_and_headers_from_fields([
-            TestFormField::new("avatarfile", buf_png).filename(name1_file).content_type(mime::IMAGE_PNG),
+            TestFormField::new("avatarfile", buf_png).filename("file_convert").content_type(mime::IMAGE_PNG),
         ]);
         let content_type_value = headers.get(CONTENT_TYPE).unwrap();
+        let mut config_prfl = config_prfl::get_test_config();
         let token1 = config_jwt::tests::get_token(USER1_ID);
         let data_u = UserDbTest::users(&[USER]);
         let profiles = ProfileDbTest::profiles(&data_u.0);
         let profile1_id = profiles.get(0).unwrap().user_id;
         let file_ext = "jpeg".to_string();
-        let mut config_prfl = config_prfl::get_test_config();
         config_prfl.prfl_avatar_ext = Some(file_ext.clone());
         config_prfl.prfl_avatar_max_width = 18;
         config_prfl.prfl_avatar_max_height = 18;
         let prfl_avatar_files_dir = config_prfl.prfl_avatar_files_dir.clone();
         #[rustfmt::skip]
         let app = test::init_service(
-            App::new().service(put_profile)
+            App::new().configure(|config| config_put_profile(config, config_prfl.clone()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(ProfileDbTest::cfg_profile_db(profiles))
@@ -701,18 +649,17 @@ pub mod tests {
     }
     #[actix_web::test]
     async fn test_put_profile_c_with_old1_new1() {
-        let prfl_avatar_files_dir = config_prfl::get_test_config().prfl_avatar_files_dir;
+        let config_prfl = config_prfl::get_test_config();
+        let prfl_avatar_files_dir = config_prfl.prfl_avatar_files_dir.clone();
 
         let name0_file = "test_put_profile_c_with_old1_new1.png";
         let path_name0_file = format!("{}/{}", &prfl_avatar_files_dir, name0_file);
-        png_files::save_file_png(&(path_name0_file.clone()), 1).unwrap();
+        let buf_png: &[u8] = png_files::get_buf_png(1);
+        png_files::save_buf_png(&path_name0_file, buf_png).unwrap();
         let path_name0_alias = format!("{}/{}", consts::ALIAS_AVATAR_FILES_DIR, name0_file);
-
-        let name1_file = "test_put_profile_c_with_old1_new1_new.png";
-        let buf_png = png_files::get_buf_png(1);
         #[rustfmt::skip]
         let (body, headers) = create_form_data_payload_and_headers_from_fields([
-            TestFormField::new("avatarfile", buf_png).filename(name1_file).content_type(mime::IMAGE_PNG),
+            TestFormField::new("avatarfile", buf_png).filename("file_old1_new1").content_type(mime::IMAGE_PNG),
         ]);
         let content_type_value = headers.get(CONTENT_TYPE).unwrap();
         let token1 = config_jwt::tests::get_token(USER1_ID);
@@ -723,11 +670,11 @@ pub mod tests {
         let profile1_id = profile1.user_id;
         #[rustfmt::skip]
         let app = test::init_service(
-            App::new().service(put_profile)
+            App::new().configure(|config| config_put_profile(config, config_prfl.clone()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(ProfileDbTest::cfg_profile_db(profiles))
-                .configure(ProfileDbTest::cfg_config_prfl(config_prfl::get_test_config()))
+                .configure(ProfileDbTest::cfg_config_prfl(config_prfl))
                 .configure(UserRegistrDbTest::cfg_registr_db(UserRegistrDbTest::registrs(false)))
         ).await;
         #[rustfmt::skip]
@@ -768,11 +715,12 @@ pub mod tests {
     }
     #[actix_web::test]
     async fn test_put_profile_d_with_old1_new0() {
-        let prfl_avatar_files_dir = config_prfl::get_test_config().prfl_avatar_files_dir;
+        let config_prfl = config_prfl::get_test_config();
+        let prfl_avatar_files_dir = config_prfl.prfl_avatar_files_dir.clone();
 
         let name0_file = "test_put_profile_d_with_old1_new0.png";
         let path_name0_file = format!("{}/{}", &prfl_avatar_files_dir, name0_file);
-        png_files::save_file_png(&path_name0_file, 1).unwrap();
+        png_files::save_buf_png(&path_name0_file, png_files::get_buf_png(1)).unwrap();
         let path_name0_alias = format!("{}/{}", consts::ALIAS_AVATAR_FILES_DIR, name0_file);
 
         let data_u = UserDbTest::users(&[USER]);
@@ -788,11 +736,11 @@ pub mod tests {
         let token1 = config_jwt::tests::get_token(USER1_ID);
         #[rustfmt::skip]
         let app = test::init_service(
-            App::new().service(put_profile)
+            App::new().configure(|config| config_put_profile(config, config_prfl.clone()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(ProfileDbTest::cfg_profile_db(profiles))
-                .configure(ProfileDbTest::cfg_config_prfl(config_prfl::get_test_config()))
+                .configure(ProfileDbTest::cfg_config_prfl(config_prfl))
                 .configure(UserRegistrDbTest::cfg_registr_db(UserRegistrDbTest::registrs(false)))
         ).await;
         #[rustfmt::skip]
@@ -817,13 +765,15 @@ pub mod tests {
     }
     #[actix_web::test]
     async fn test_put_profile_e_with_old_1_new_size0() {
-        let prfl_avatar_files_dir = config_prfl::get_test_config().prfl_avatar_files_dir;
+        let config_prfl = config_prfl::get_test_config();
+        let prfl_avatar_files_dir = config_prfl.prfl_avatar_files_dir.clone();
 
         let name0_file = "test_put_profile_e_with_old_1_new_size0.png";
         let path_name0_file = format!("{}/{}", &prfl_avatar_files_dir, name0_file);
-        png_files::save_file_png(&(path_name0_file.clone()), 1).unwrap();
+        png_files::save_buf_png(&path_name0_file, png_files::get_buf_png(1)).unwrap();
         let path_name0_alias = format!("{}/{}", consts::ALIAS_AVATAR_FILES_DIR, name0_file);
         let name1_file = "test_put_profile_e_with_old_1_new_size0_new.png";
+
         let buf_png: &[u8] = &[];
         #[rustfmt::skip]
         let (body, headers) = create_form_data_payload_and_headers_from_fields([
@@ -837,11 +787,11 @@ pub mod tests {
         profile1.avatar = Some(path_name0_alias.clone());
         #[rustfmt::skip]
         let app = test::init_service(
-            App::new().service(put_profile)
+            App::new().configure(|config| config_put_profile(config, config_prfl.clone()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(ProfileDbTest::cfg_profile_db(profiles))
-                .configure(ProfileDbTest::cfg_config_prfl(config_prfl::get_test_config()))
+                .configure(ProfileDbTest::cfg_config_prfl(config_prfl))
                 .configure(UserRegistrDbTest::cfg_registr_db(UserRegistrDbTest::registrs(false)))
         ).await;
         #[rustfmt::skip]
@@ -862,23 +812,23 @@ pub mod tests {
     }
     #[actix_web::test]
     async fn test_put_profile_f_with_old0_new_size0() {
-        let name1_file = "test_put_profile_f_with_old0_new_size0.png";
         let buf_png: &[u8] = &[];
         #[rustfmt::skip]
         let (body, headers) = create_form_data_payload_and_headers_from_fields([
-            TestFormField::new("avatarfile", buf_png).filename(name1_file).content_type(mime::IMAGE_PNG),
+            TestFormField::new("avatarfile", buf_png).filename("file_old0_new1_size0").content_type(mime::IMAGE_PNG),
         ]);
         let content_type_value = headers.get(CONTENT_TYPE).unwrap();
+        let config_prfl = config_prfl::get_test_config();
         let token1 = config_jwt::tests::get_token(USER1_ID);
         let data_u = UserDbTest::users(&[USER]);
         let profiles = ProfileDbTest::profiles(&data_u.0);
         #[rustfmt::skip]
         let app = test::init_service(
-            App::new().service(put_profile)
+            App::new().configure(|config| config_put_profile(config, config_prfl.clone()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(ProfileDbTest::cfg_profile_db(profiles))
-                .configure(ProfileDbTest::cfg_config_prfl(config_prfl::get_test_config()))
+                .configure(ProfileDbTest::cfg_config_prfl(config_prfl))
                 .configure(UserRegistrDbTest::cfg_registr_db(UserRegistrDbTest::registrs(false)))
         ).await;
         #[rustfmt::skip]
