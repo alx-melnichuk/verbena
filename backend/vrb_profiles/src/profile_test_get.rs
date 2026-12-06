@@ -11,7 +11,6 @@ mod tests {
         config_jwt,
         user_db::tests::{ADMIN, USER, USER1_ID, UserDbTest},
     };
-    use vrb_common::{api_error::ApiError, err};
 
     use crate::{
         config_prfl,
@@ -44,16 +43,12 @@ mod tests {
         let req = test::TestRequest::get().uri(&format!("/api/profiles/{}", user_id_bad))
             .insert_header(ProfileCtrlTest::header_auth(&token1)).to_request();
         let resp: dev::ServiceResponse = test::call_service(&app, req).await;
-        assert_eq!(resp.status(), StatusCode::RANGE_NOT_SATISFIABLE); // 416
-
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND); // 404
         #[rustfmt::skip]
-        assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
+        assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("text/plain; charset=utf-8"));
         let body = body::to_bytes(resp.into_body()).await.unwrap();
-        let app_err: ApiError = serde_json::from_slice(&body).expect(MSG_FAILED_DESER);
-        assert_eq!(app_err.status, StatusCode::RANGE_NOT_SATISFIABLE.as_u16());
-        #[rustfmt::skip]
-        let msg = format!("{}; `id` - invalid digit found in string ({})", err::MSG_PARSING_TYPE_NOT_SUPPORTED, user_id_bad);
-        assert_eq!(app_err.message, msg);
+        let body_str = String::from_utf8_lossy(&body);
+        assert_eq!(body_str, format!("can not parse \"{}\" to a u32", user_id_bad));
     }
     #[actix_web::test]
     async fn test_get_profile_by_id_valid_id() {
@@ -120,16 +115,12 @@ mod tests {
         let req = test::TestRequest::get().uri(&format!("/api/profiles_mini/{}", user_id_bad))
             .to_request();
         let resp: dev::ServiceResponse = test::call_service(&app, req).await;
-        assert_eq!(resp.status(), StatusCode::RANGE_NOT_SATISFIABLE); // 416
-
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND); // 404
         #[rustfmt::skip]
-        assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
+        assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("text/plain; charset=utf-8"));
         let body = body::to_bytes(resp.into_body()).await.unwrap();
-        let app_err: ApiError = serde_json::from_slice(&body).expect(MSG_FAILED_DESER);
-        assert_eq!(app_err.status, StatusCode::RANGE_NOT_SATISFIABLE.as_u16());
-        #[rustfmt::skip]
-        let msg = format!("{}; `id` - invalid digit found in string ({})", err::MSG_PARSING_TYPE_NOT_SUPPORTED, user_id_bad);
-        assert_eq!(app_err.message, msg);
+        let body_str = String::from_utf8_lossy(&body);
+        assert_eq!(body_str, format!("can not parse \"{}\" to a u32", user_id_bad));
     }
     #[actix_web::test]
     async fn test_get_profile_mini_by_id_valid_id() {
