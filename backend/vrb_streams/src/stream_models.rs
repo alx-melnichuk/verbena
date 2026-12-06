@@ -8,7 +8,7 @@ use vrb_common::{
     err, serial_datetime, serial_datetime_option,
     validators::{ValidationChecks, ValidationError, Validator},
 };
-use vrb_db::{enm_stream_state::StreamState};
+use vrb_db::enm_stream_state::StreamState;
 
 pub const MSG_TITLE_REQUIRED: &str = "title:required";
 pub const TITLE_MIN: u8 = 2;
@@ -45,7 +45,6 @@ pub const MSG_TAG_MAX_LENGTH: &str = "tag:max_length";
 
 pub const MSG_STARTTIME_REQUIRED: &str = "starttime:required";
 pub const MSG_FINISHTIME_REQUIRED: &str = "finishtime:required";
-
 
 // MIN=2, MAX=255
 pub fn validate_title(value: &str) -> Result<(), ValidationError> {
@@ -85,6 +84,7 @@ pub fn validate_tag_amount(tags: &[String]) -> Result<(), ValidationError> {
     Ok(())
 }
 pub fn validate_tags(tags: &[String]) -> Result<(), ValidationError> {
+    ValidationChecks::required(&tags.join(","), MSG_TAG_REQUIRED)?;
     validate_tag_amount(tags)?;
     for tag in tags {
         validate_tag(tag)?;
@@ -118,7 +118,7 @@ pub struct StreamAndTags {
 pub const STREAM_AND_TAGS_SOURCE_DEF: &str = "obs";
 
 impl StreamAndTags {
-    pub fn new(id: i32, user_id: i32, title: &str, starttime: DateTime<Utc>, tags: &[String]) -> StreamAndTags {
+    pub fn new(id: i32, user_id: i32, title: &str, starttime: DateTime<Utc>, tags: &[&str]) -> StreamAndTags {
         let now = Utc::now();
         StreamAndTags {
             id: id,
@@ -135,7 +135,7 @@ impl StreamAndTags {
             source: STREAM_AND_TAGS_SOURCE_DEF.to_string(),
             created_at: now,
             updated_at: now,
-            tags: tags.to_vec().clone(),
+            tags: tags.into_iter().map(|v| v.to_string()).collect(),
             old_logo: None,
         }
     }
@@ -308,11 +308,7 @@ impl Validator for CreateStreamAndTagsDto {
         if let Some(value) = &self.source {
             errors.push(validate_source(&value).err());
         }
-        if self.tags.len() == 0 {
-            errors.push(ValidationChecks::required(&self.tags.join(","), MSG_TAG_REQUIRED).err());
-        } else {
-            errors.push(validate_tags(&self.tags).err());
-        }
+        errors.push(validate_tags(&self.tags).err());
 
         self.filter_errors(errors)
     }
@@ -332,7 +328,7 @@ impl Into<CreateStreamAndTags> for CreateStreamAndTagsDto {
             paused: None,
             stopped: None,
             source: self.source.clone(),
-            tags: self.tags.to_vec().clone(),
+            tags: self.tags.clone(),
         }
     }
 }
@@ -367,9 +363,10 @@ impl ModifyStreamAndTags {
 
         is_title && is_descript && is_logo && is_starttime && is_state && is_started && is_paused && is_stopped && is_source
     }
+    #[rustfmt::skip]
     pub fn merge(&self, stream: StreamAndTags) -> StreamAndTags {
         let logo = if let Some(val) = self.logo.clone() {
-            if val.len() > 0 {  Some(val) } else { None }
+            if val.len() > 0 { Some(val) } else { None }
         } else {
             stream.logo.clone()
         };
@@ -519,7 +516,12 @@ pub struct SearchStreamAndTags {
 }
 
 impl SearchStreamAndTags {
-    pub fn new(user_id: Option<i32>, filter: Option<FilterStream>, starttime: Option<DateTime<Utc>>, finishtime: Option<DateTime<Utc>>) -> Self {
+    pub fn new(
+        user_id: Option<i32>,
+        filter: Option<FilterStream>,
+        starttime: Option<DateTime<Utc>>,
+        finishtime: Option<DateTime<Utc>>,
+    ) -> Self {
         Self {
             user_id,
             live: None,
@@ -649,8 +651,8 @@ impl PageStreamAndTagsDto {
         let mut idx = 1;
         while idx <= amount {
             let title = &format!("title_{}", idx);
-            let tags = &format!("tag01,tag{:0>2}", idx);
-            let tags1: Vec<String> = tags.split(',').map(|val| val.to_string()).collect();
+            let tags = &format!("tag00,tag{:0>2}", idx);
+            let tags1: Vec<&str> = tags.split(',').collect();
             let mut stream = StreamAndTags::new(idx, user_id, title, Utc::now(), &tags1);
             stream.descript = format!("descript_{}", idx);
 
@@ -695,7 +697,7 @@ impl Into<SearchStreamDate> for SearchStreamDateDto {
     fn into(self) -> SearchStreamDate {
         let max_finish = self.start.clone() + Duration::days(31) - Duration::milliseconds(1);
         #[rustfmt::skip]
-        let finish = 
+        let finish =
         if self.start.cmp(&self.finish) == Ordering::Greater || self.finish.cmp(&max_finish) == Ordering::Greater {
             max_finish
         } else {
@@ -748,7 +750,11 @@ pub struct StreamTag {
 
 impl StreamTag {
     pub fn new(id: i32, name: &str, count_links: i32) -> Self {
-        Self { id, name: name.to_owned(), count_links }
+        Self {
+            id,
+            name: name.to_owned(),
+            count_links,
+        }
     }
 }
 // ** Model Dto: "SearchStreamTagDto". Used: in "stream_controller::get_stream_popural_tags()" **
@@ -840,13 +846,16 @@ impl StreamMock {
         (0..(TITLE_MAX + 1)).map(|_| 'a').collect()
     }
     pub fn title_enough() -> String {
-        (0..(TITLE_MIN)).map(|_| 'a').collect()
+        (0..TITLE_MIN).map(|_| 'a').collect()
     }
     pub fn descript_min() -> String {
         (0..(DESCRIPT_MIN - 1)).map(|_| 'a').collect()
     }
     pub fn descript_max() -> String {
         (0..(DESCRIPT_MAX + 1)).map(|_| 'a').collect()
+    }
+    pub fn descript_enough() -> String {
+        (0..DESCRIPT_MIN).map(|_| 'a').collect()
     }
     pub fn logo_min() -> String {
         (0..(LOGO_MIN - 1)).map(|_| 'a').collect()
@@ -860,11 +869,14 @@ impl StreamMock {
     pub fn source_max() -> String {
         (0..(SOURCE_MAX + 1)).map(|_| 'a').collect()
     }
+    pub fn source_enough() -> String {
+        (0..SOURCE_MIN).map(|_| 'a').collect()
+    }
     pub fn tag_name_min() -> String {
         (0..(TAG_MIN - 1)).map(|_| 'a').collect()
     }
     pub fn tag_name_enough() -> String {
-        (0..(TAG_MIN)).map(|_| 'a').collect()
+        (0..TAG_MIN).map(|_| 'a').collect()
     }
     pub fn tag_name_max() -> String {
         (0..(TAG_MAX + 1)).map(|_| 'a').collect()
