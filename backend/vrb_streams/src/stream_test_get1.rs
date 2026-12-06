@@ -13,7 +13,7 @@ mod tests {
         config_jwt,
         user_db::tests::{ADMIN, USER, USER1, USER1_ID, USER2, UserDbTest},
     };
-    use vrb_common::{api_error::ApiError, err};
+    use vrb_common::api_error::ApiError;
     use vrb_db::enm_stream_state::StreamState;
 
     use crate::{
@@ -26,7 +26,6 @@ mod tests {
     };
 
     const MSG_FAILED_DESER: &str = "Failed to deserialize response from JSON.";
-    const MSG_CASTING_TO_TYPE: &str = "invalid digit found in string";
 
     fn to_utc(value: DateTime<Local>) -> DateTime<Utc> {
         DateTime::from(value)
@@ -52,16 +51,12 @@ mod tests {
         let req = test::TestRequest::get().uri(&format!("/api/streams/{}", stream_id_bad))
             .insert_header(StreamCtrlTest::header_auth(&token1)).to_request();
         let resp: dev::ServiceResponse = test::call_service(&app, req).await;
-        assert_eq!(resp.status(), StatusCode::RANGE_NOT_SATISFIABLE); // 416
-
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND); // 404
         #[rustfmt::skip]
-        assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
+        assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("text/plain; charset=utf-8"));
         let body = body::to_bytes(resp.into_body()).await.unwrap();
-        let app_err: ApiError = serde_json::from_slice(&body).expect(MSG_FAILED_DESER);
-        assert_eq!(app_err.status, StatusCode::RANGE_NOT_SATISFIABLE.as_u16());
-        #[rustfmt::skip]
-        let msg = format!("{}; `{}` - {} ({})", err::MSG_PARSING_TYPE_NOT_SUPPORTED, "id", MSG_CASTING_TO_TYPE, stream_id_bad);
-        assert_eq!(app_err.message, msg);
+        let body_str = String::from_utf8_lossy(&body);
+        assert_eq!(body_str, format!("can not parse \"{}\" to a u32", stream_id_bad));
     }
     #[actix_web::test]
     async fn test_get_stream_and_tags_by_id_valid_id() {
