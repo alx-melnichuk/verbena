@@ -46,16 +46,14 @@ const TOKEN_REGISTR: &str = concat!(
     "puSI6YG-d6XDi4s4yczfWgfYM65kKjrD3FxGSa15zBXOR2yxrEXeziVyV2bbnDu1-Uex0_Pqg0zkHvu_k--L2D0xP4o_m5WeBV539-1YTNeExQ0A9_Pv8=",
 );
 
-pub fn configure() -> impl FnOnce(&mut web::ServiceConfig) {
-    |config: &mut web::ServiceConfig| {
-        config
-            // POST /api/registration
-            .service(registration)
-            // PUT /api/registration/{registr_token}
-            .service(confirm_registration)
-            // GET /api/registration/clear_for_expired
-            .service(registration_clear_for_expired);
-    }
+pub fn configure(config: &mut web::ServiceConfig) {
+    config
+        // POST /api/registration
+        .service(registration)
+        // PUT /api/registration/{registr_token}
+        .service(confirm_registration)
+        // GET /api/registration/clear_for_expired
+        .service(registration_clear_for_expired);
 }
 
 /// registration
