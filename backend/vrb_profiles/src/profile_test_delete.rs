@@ -13,7 +13,7 @@ pub mod tests {
         config_jwt,
         user_db::tests::{ADMIN, USER, USER1_ID, UserDbTest},
     };
-    use vrb_common::{api_error::ApiError, consts, env_var, err};
+    use vrb_common::{consts, env_var};
     use vrb_tools::png_files;
 
     use crate::{
@@ -51,16 +51,12 @@ pub mod tests {
         let req = test::TestRequest::delete().uri(&format!("/api/profiles/{}", profile_id_bad))
             .insert_header(ProfileCtrlTest::header_auth(&token1)).to_request();
         let resp: dev::ServiceResponse = test::call_service(&app, req).await;
-        assert_eq!(resp.status(), StatusCode::RANGE_NOT_SATISFIABLE); // 416
-
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND); // 404
         #[rustfmt::skip]
-        assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
+        assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("text/plain; charset=utf-8"));
         let body = body::to_bytes(resp.into_body()).await.unwrap();
-        let app_err: ApiError = serde_json::from_slice(&body).expect(MSG_FAILED_DESER);
-        assert_eq!(app_err.status, StatusCode::RANGE_NOT_SATISFIABLE.as_u16());
-        #[rustfmt::skip]
-        let msg = format!("{}; `id` - invalid digit found in string ({})", err::MSG_PARSING_TYPE_NOT_SUPPORTED, profile_id_bad);
-        assert_eq!(app_err.message, msg);
+        let body_str = String::from_utf8_lossy(&body);
+        assert_eq!(body_str, format!("can not parse \"{}\" to a u32", profile_id_bad));
     }
     #[actix_web::test]
     async fn test_delete_profile_non_existent_id() {
@@ -119,7 +115,7 @@ pub mod tests {
 
         let name0_file = "test_delete_profile_with_img.png";
         let path_name0_file = format!("{}/{}", &prfl_avatar_files_dir, name0_file);
-        png_files::save_file_png(&(path_name0_file.clone()), 1).unwrap();
+        png_files::save_buf_png(&path_name0_file, png_files::get_buf_png(1)).unwrap();
         let path_name0_alias = format!("{}/{}", consts::ALIAS_AVATAR_FILES_DIR, name0_file);
 
         let token1 = config_jwt::tests::get_token(USER1_ID);
@@ -162,7 +158,7 @@ pub mod tests {
 
         let name0_file = "test_delete_profile_with_img_not_alias.png";
         let path_name0_file = format!("{}/{}", &prfl_avatar_files_dir, name0_file);
-        png_files::save_file_png(&(path_name0_file.clone()), 1).unwrap();
+        png_files::save_buf_png(&path_name0_file, png_files::get_buf_png(1)).unwrap();
         let path_name0_alias = format!("/1{}/{}", consts::ALIAS_AVATAR_FILES_DIR, name0_file);
 
         let token1 = config_jwt::tests::get_token(USER1_ID);
@@ -213,7 +209,7 @@ pub mod tests {
         let path_logo0_file = stream_logo_path(&files_dir, profile1_id).unwrap();
 
         // Create a logo file for this user's stream.
-        png_files::save_file_png(&(path_logo0_file.clone()), 1).unwrap();
+        png_files::save_buf_png(&path_logo0_file, png_files::get_buf_png(1)).unwrap();
         #[rustfmt::skip]
         let app = test::init_service(
             App::new().service(delete_profile)
@@ -281,7 +277,7 @@ pub mod tests {
 
         let name0_file = "test_delete_profile_current_with_img.png";
         let path_name0_file = format!("{}/{}", &prfl_avatar_files_dir, name0_file);
-        png_files::save_file_png(&(path_name0_file.clone()), 1).unwrap();
+        png_files::save_buf_png(&path_name0_file, png_files::get_buf_png(1)).unwrap();
         let path_name0_alias = format!("{}/{}", consts::ALIAS_AVATAR_FILES_DIR, name0_file);
 
         let token1 = config_jwt::tests::get_token(USER1_ID);
@@ -323,7 +319,7 @@ pub mod tests {
 
         let name0_file = "test_delete_profile_current_with_img_not_alias.png";
         let path_name0_file = format!("{}/{}", &prfl_avatar_files_dir, name0_file);
-        png_files::save_file_png(&(path_name0_file.clone()), 1).unwrap();
+        png_files::save_buf_png(&path_name0_file, png_files::get_buf_png(1)).unwrap();
         let path_name0_alias = format!("/1{}/{}", consts::ALIAS_AVATAR_FILES_DIR, name0_file);
 
         let token1 = config_jwt::tests::get_token(USER1_ID);
@@ -371,7 +367,7 @@ pub mod tests {
         env_var::env_set_var(consts::STRM_LOGO_FILES_DIR, &files_dir);
         let path_logo0_file = stream_logo_path(&files_dir, profile1_id).unwrap();
         // Create a logo file for this user's stream.
-        png_files::save_file_png(&(path_logo0_file.clone()), 1).unwrap();
+        png_files::save_buf_png(&path_logo0_file, png_files::get_buf_png(1)).unwrap();
         #[rustfmt::skip]
         let app = test::init_service(
             App::new().service(delete_profile_current)
