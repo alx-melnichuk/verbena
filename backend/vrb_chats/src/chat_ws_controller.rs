@@ -13,12 +13,10 @@ use crate::chat_message_db::impls::ChatMessageDbApp;
 use crate::chat_message_db::tests::ChatMessageDbApp;
 use crate::{chat_ws_assistant::ChatWsAssistant, chat_ws_session::ChatWsSession};
 
-pub fn configure() -> impl FnOnce(&mut web::ServiceConfig) {
-    |config: &mut web::ServiceConfig| {
-        config
-            // GET /ws
-            .service(get_ws_chat);
-    }
+pub fn configure(config: &mut web::ServiceConfig) {
+    config
+        // GET /ws
+        .service(get_ws_chat);
 }
 
 // ** Section: get_ws_chat **
