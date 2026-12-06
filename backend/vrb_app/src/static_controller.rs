@@ -51,12 +51,12 @@ pub async fn index_root(config_app: web::Data<config_app::ConfigApp>) -> Result<
 
     let app_backend01 = "rustc v.1.99.1";
     let app_backend02: Vec<&str> = vec![
-        "actix = \"0.13.5\"",
+        "actix = \"0.13.6\"",
         "actix-broker = \"0.4.4\"",
         "actix-cors = \"0.7.2\"",
-        "actix-files = \"0.7.3\"",
-        "actix-multipart = \"0.8.5\"",
-        "actix-web = { version = \"4.18.1\", features = [\"openssl\"] }",
+        "actix-files = \"0.7.5\"",
+        "actix-multipart = \"0.8.9\"",
+        "actix-web = { version = \"4.20.0\", features = [\"openssl\"] }",
         "actix-web-actors = \"4.3.1\"",
         "argon2 = \"0.6.0\"",
         "chrono = { version = \"0.4.45\", features = [\"serde\"] }",
