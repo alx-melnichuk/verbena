@@ -81,7 +81,7 @@ pub async fn index_root(config_app: web::Data<config_app::ConfigApp>) -> Result<
         "utoipa-redoc = { version = \"7.0.0\", features = [\"actix-web\"] }",
         "utoipa-rapidoc = { version = \"7.0.0\", features = [\"actix-web\"] }",
     ];
-    let app_backend03: Vec<&str> = vec!["actix-multipart-test = \"0.0.3\""];
+    let app_backend03: Vec<&str> = vec![];
     let app_about_s = format!(
         "<script>var APP_ABOUT={{ {},{},{} }};</script>",
         format!("'backend01':'{}'", app_backend01),
