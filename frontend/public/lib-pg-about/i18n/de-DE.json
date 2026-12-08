@@ -46,6 +46,8 @@
       "openssl": "- HTTPS-verschlüsselungsbibliothek für websites",
       "rand": "- Zufallszahlengeneratoren",
       "regex": "- Eine implementierung von regulären ausdrücken",
+      "rustls": "- Rustls ist eine moderne TLS-Bibliothek, die in Rust geschrieben ist",
+      "rustls-pemfile": "- Grundlegender.pem-Dateiparser für Schlüssel und Zertifikate",
       "serde": "- Serialisierung/Deserialisierung",
       "serde_json": "- Ein JSON-serialisierungsdateiformat",
       "sqlx": "- Eine asynchrone SQL-Einstellung, die auf die Datenbank zugriff",
