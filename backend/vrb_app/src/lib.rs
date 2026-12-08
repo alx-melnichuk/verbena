@@ -1,4 +1,4 @@
-use std::{env, fs};
+use std::{env, fs, io};
 
 use actix_cors::Cors;
 use actix_multipart::form::tempfile::TempFileConfig;
@@ -8,6 +8,8 @@ use actix_web::{
 };
 use dotenv;
 use env_logger;
+use rustls::{ServerConfig, crypto, pki_types};
+use rustls_pemfile::{certs, pkcs8_private_keys};
 use sqlx::PgPool;
 use utoipa::OpenApi;
 use utoipa_rapidoc::RapiDoc;
@@ -23,7 +25,6 @@ use vrb_streams;
 use vrb_tools::send_email::mailer::impls::MailerApp;
 #[cfg(feature = "mockdata")]
 use vrb_tools::send_email::mailer::tests::MailerApp;
-use vrb_tools::ssl_acceptor;
 use vrb_tools::{config_app, send_email::config_smtp};
 
 pub(crate) mod static_controller;
@@ -47,7 +48,6 @@ pub async fn server_run(pg_pool_opt: Option<PgPool>) -> std::io::Result<()> {
     let app_protocol = config_app.app_protocol.clone();
     let app_host = config_app.app_host.clone();
     let app_port = config_app.app_port.clone();
-    let app_url = format!("{}:{}", &app_host, &app_port);
 
     let app_domain = config_app.app_domain.clone();
     eprintln!("Starting server {}", &app_domain);
@@ -89,7 +89,7 @@ pub async fn server_run(pg_pool_opt: Option<PgPool>) -> std::io::Result<()> {
         app = app.app_data(Data::new(db_pool.clone()));
 
         //   Addendum: ConfigApp, TempFileConfig, ConfigSmtp, MailerApp.
-        app = app.configure(configure_data_and_server());
+        app = app.configure(|config| configure_data_and_server(config));
 
         // Adding data for the controller of "vrb_authent" library.
         //   Addendum: ConfigJwt, UserDb, UserRegistrDb, UserRecoveryDb.
@@ -115,11 +115,13 @@ pub async fn server_run(pg_pool_opt: Option<PgPool>) -> std::io::Result<()> {
     });
 
     if config_app::PROTOCOL_HTTP == app_protocol {
-        srv = srv.bind(&app_url)?;
+        srv = srv.bind((app_host.as_str(), app_port))?;
     } else {
-        #[rustfmt::skip]
-        let builder = ssl_acceptor::create_ssl_acceptor_builder(&config_app.app_certificate, &config_app.app_private_key);
-        srv = srv.bind_openssl(&app_url, builder)?;
+        // #let builder = ssl_acceptor::create_ssl_acceptor_builder(&config_app.app_certificate, &config_app.app_private_key);
+        // #srv = srv.bind_openssl((app_host.as_str(), app_port), builder)?;
+
+        let tls_config = create_tls_config(&config_app.app_certificate, &config_app.app_private_key);
+        srv = srv.bind_rustls_0_23((app_host.as_str(), app_port), tls_config)?;
     }
 
     if workers > 0 {
@@ -129,49 +131,48 @@ pub async fn server_run(pg_pool_opt: Option<PgPool>) -> std::io::Result<()> {
     srv.run().await
 }
 
-pub fn configure_data_and_server() -> impl FnOnce(&mut ServiceConfig) {
-    move |config: &mut ServiceConfig| {
-        let config_app = config_app::ConfigApp::init_by_env();
-        // Creating temporary directory.
-        let dir_tmp = config_app.app_dir_tmp.clone();
-        fs::create_dir_all(&dir_tmp).expect(&format!("Error when creating the \"{}\" directory:", &dir_tmp));
+pub fn configure_data_and_server(config: &mut ServiceConfig) {
+    let config_app = config_app::ConfigApp::init_by_env();
+    // Creating temporary directory.
+    let dir_tmp = config_app.app_dir_tmp.clone();
+    fs::create_dir_all(&dir_tmp).expect(&format!("Error when creating the \"{}\" directory:", &dir_tmp));
 
-        // Make instance variable of ApiDoc so all worker threads gets the same instance.
-        let openapi = swagger_docs::ApiDoc::openapi();
+    // Make instance variable of ApiDoc so all worker threads gets the same instance.
+    let openapi = swagger_docs::ApiDoc::openapi();
 
-        // Add documentation service "Redoc" and "RapiDoc".
-        config
-            .service(Redoc::with_url("/redoc", openapi.clone()))
-            .service(RapiDoc::new("/api-docs/openapi.json").path("/rapidoc"))
-            // Add documentation service "SwaggerUi".
-            .service(SwaggerUi::new("/swagger-ui/{_:.*}").url("/api-docs/openapi.json", openapi.clone()));
+    // Add documentation service "Redoc" and "RapiDoc".
+    config
+        .service(Redoc::with_url("/redoc", openapi.clone()))
+        .service(RapiDoc::new("/api-docs/openapi.json").path("/rapidoc"))
+        // Add documentation service "SwaggerUi".
+        .service(SwaggerUi::new("/swagger-ui/{_:.*}").url("/api-docs/openapi.json", openapi.clone()));
 
-        let app_dir_tmp = config_app.app_dir_tmp.clone();
+    let app_dir_tmp = config_app.app_dir_tmp.clone();
 
-        // used: user_recovery_controller, user_registr_controller, static_controller
-        config.app_data(Data::new(config_app.clone()));
+    // used: user_recovery_controller, user_registr_controller, static_controller
+    config.app_data(Data::new(config_app.clone()));
 
-        let temp_file_config = TempFileConfig::default().clone().directory(app_dir_tmp);
-        // Used "actix-multipart" to upload files. TempFileConfig.from_req()
-        config.app_data(Data::new(temp_file_config));
+    let temp_file_config = TempFileConfig::default().clone().directory(app_dir_tmp);
+    // Used "actix-multipart" to upload files. TempFileConfig.from_req()
+    config.app_data(Data::new(temp_file_config));
 
-        let config_smtp = config_smtp::ConfigSmtp::init_by_env();
-        // used: stream_controller
-        config.app_data(Data::new(config_smtp.clone()));
+    let config_smtp = config_smtp::ConfigSmtp::init_by_env();
+    // used: stream_controller
+    config.app_data(Data::new(config_smtp.clone()));
 
-        // used: user_recovery_controller, user_registr_controller
-        let mailer = MailerApp::new(config_smtp);
-        config.app_data(Data::new(mailer));
+    // used: user_recovery_controller, user_registr_controller
+    let mailer = MailerApp::new(config_smtp);
+    config.app_data(Data::new(mailer));
 
-        // Add configuration of internal services.
-        config.configure(static_controller::configure(config_app));
-    }
+    // Add configuration of internal services.
+    config.configure(|config| static_controller::configure(config, config_app));
 }
 
 pub fn create_cors(config_app: config_app::ConfigApp) -> Cors {
     let app_domain = config_app.app_domain;
     // Maximum number of seconds the results can be cached.
     let app_max_age = config_app.app_max_age;
+    let cors_allowed_origin: Vec<&str> = config_app.app_allowed_origin.split(',').collect();
 
     let mut cors = Cors::default()
         // Add primary domain.
@@ -187,7 +188,6 @@ pub fn create_cors(config_app: config_app::ConfigApp) -> Cors {
         .max_age(app_max_age);
 
     // Add additional domains.
-    let cors_allowed_origin: Vec<&str> = config_app.app_allowed_origin.split(',').collect();
     if cors_allowed_origin.len() > 0 {
         for allowed_origin in cors_allowed_origin.into_iter() {
             let allowed_origin_val = allowed_origin.trim();
@@ -197,4 +197,24 @@ pub fn create_cors(config_app: config_app::ConfigApp) -> Cors {
         }
     }
     cors
+}
+
+pub fn create_tls_config(path_certificate: &str, path_private_key: &str) -> ServerConfig {
+    crypto::aws_lc_rs::default_provider().install_default().unwrap();
+
+    let mut certs_file = io::BufReader::new(fs::File::open(path_certificate).unwrap()); // "cert.pem"
+    let mut key_file = io::BufReader::new(fs::File::open(path_private_key).unwrap()); // "key.pem"
+
+    // load TLS certs and key
+    // to create a self-signed temporary cert for testing:
+    // `openssl req -x509 -newkey rsa:4096 -nodes -keyout key.pem -out cert.pem -days 365 -subj '/CN=localhost'`
+    let tls_certs = certs(&mut certs_file).collect::<Result<Vec<_>, _>>().unwrap();
+    let tls_key = pkcs8_private_keys(&mut key_file).next().unwrap().unwrap();
+
+    // set up TLS config options
+    let tls_config = ServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(tls_certs, pki_types::PrivateKeyDer::Pkcs8(tls_key))
+        .unwrap();
+    tls_config
 }

@@ -18,7 +18,6 @@ path = "src/main.rs"
 name = "verbena-render"
 path = "src/main-render.rs"
 test = false
-# test = true
 bench = false
 doc = false
 required-features = ["render"]
@@ -34,6 +33,8 @@ actix-web = { workspace = true }
 dotenv = { workspace = true }
 env_logger = { workspace = true }
 log = { workspace = true }
+rustls = { workspace = true }
+rustls-pemfile = { workspace = true }
 sqlx = { workspace = true }
 utoipa = { workspace = true }
 utoipa-swagger-ui = { workspace = true }

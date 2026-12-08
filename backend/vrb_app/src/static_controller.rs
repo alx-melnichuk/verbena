@@ -1,40 +1,41 @@
 use std::{fs, io::Error, path};
 
 use actix_files::Files;
-use actix_web::{HttpRequest, HttpResponse, get, http, web};
+use actix_web::{
+    HttpRequest, HttpResponse, get, http,
+    web::{self, ServiceConfig},
+};
 use vrb_tools::config_app;
 
-pub fn configure(config_app: config_app::ConfigApp) -> impl FnOnce(&mut web::ServiceConfig) {
-    move |config: &mut web::ServiceConfig| {
-        let list = [config_app.app_dir_imgs.clone(), config_app.app_dir_static.clone()];
-        for item in list {
-            let path_item = path::PathBuf::from(item);
-            let res = path_item.strip_prefix("./");
-            let path_item = if res.is_ok() { res.unwrap().to_path_buf() } else { path_item };
-            let path_item2 = path_item.clone();
-            let base_prefix = path_item2.to_str().unwrap();
+pub fn configure(config: &mut ServiceConfig, config_app: config_app::ConfigApp) {
+    let list = [config_app.app_dir_imgs.clone(), config_app.app_dir_static.clone()];
+    for item in list {
+        let path_item = path::PathBuf::from(item);
+        let res = path_item.strip_prefix("./");
+        let path_item = if res.is_ok() { res.unwrap().to_path_buf() } else { path_item };
+        let path_item2 = path_item.clone();
+        let base_prefix = path_item2.to_str().unwrap();
 
-            // Add visibility of files from all internal directories.
-            for res in fs::read_dir(path_item).unwrap() {
-                let path_buf = res.unwrap().path();
-                if !path_buf.is_dir() {
-                    continue;
-                }
-                let path_buf2: path::PathBuf = path_buf.clone();
-                let mount_path = path_buf2.strip_prefix(base_prefix).unwrap().to_str().unwrap();
-                let serve_from = path_buf.to_str().unwrap();
-
-                config.service(Files::new(mount_path, serve_from).show_files_listing());
+        // Add visibility of files from all internal directories.
+        for res in fs::read_dir(path_item).unwrap() {
+            let path_buf = res.unwrap().path();
+            if !path_buf.is_dir() {
+                continue;
             }
-        }
+            let path_buf2: path::PathBuf = path_buf.clone();
+            let mount_path = path_buf2.strip_prefix(base_prefix).unwrap().to_str().unwrap();
+            let serve_from = path_buf.to_str().unwrap();
 
-        let path_static_files = "/{name:.(.+).js|(.+).css|(.+).ico|(.+).png|(.+).svg|(.+).html}";
-        config
-            .service(web::resource(path_static_files).route(web::get().to(load_static_files)))
-            // Route returns index.html - FE app
-            // .service(web::resource("/ind/{path_url:.*}").route(web::get().to(index_root)));
-            .service(index_root);
+            config.service(Files::new(mount_path, serve_from).show_files_listing());
+        }
     }
+
+    let path_static_files = "/{name:.(.+).js|(.+).css|(.+).ico|(.+).png|(.+).svg|(.+).html}";
+    config
+        .service(web::resource(path_static_files).route(web::get().to(load_static_files)))
+        // Route returns index.html - FE app
+        // .service(web::resource("/ind/{path_url:.*}").route(web::get().to(index_root)));
+        .service(index_root);
 }
 
 /// Loading the `index.html` file.
@@ -56,7 +57,7 @@ pub async fn index_root(config_app: web::Data<config_app::ConfigApp>) -> Result<
         "actix-cors = \"0.7.2\"",
         "actix-files = \"0.7.5\"",
         "actix-multipart = \"0.8.9\"",
-        "actix-web = { version = \"4.20.0\", features = [\"openssl\"] }",
+        "actix-web = { version = \"4.20.0\", features = [\"openssl\", \"rustls-0_23\"] }",
         "actix-web-actors = \"4.3.1\"",
         "argon2 = \"0.6.0\"",
         "chrono = { version = \"0.4.45\", features = [\"serde\"] }",
@@ -73,6 +74,8 @@ pub async fn index_root(config_app: web::Data<config_app::ConfigApp>) -> Result<
         "openssl = \"0.10.82\"",
         "rand = \"0.10.3\"",
         "regex = \"1.12.2\"",
+        "rustls = \"0.23.48\"",
+        "rustls-pemfile = \"2.2.0\"",
         "serde = { version = \"1.0.229\", features = [\"derive\"] }",
         "serde_json = \"1.0.154\"",
         "sqlx = { version = \"0.9.0\", features = [\"chrono\", \"macros\", \"postgres\", \"runtime-tokio\"] }",

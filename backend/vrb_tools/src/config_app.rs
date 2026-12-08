@@ -20,7 +20,7 @@ pub const DIR_STATIC: &str = "./static";
 pub struct ConfigApp {
     pub app_host: String,
     pub app_protocol: String,
-    pub app_port: usize,
+    pub app_port: u16,
     pub app_max_age: usize,
     pub app_domain: String,
     pub app_registr_duration: usize,
@@ -85,7 +85,7 @@ impl ConfigApp {
         ConfigApp {
             app_host,
             app_protocol,
-            app_port: app_port.parse::<usize>().unwrap(),
+            app_port: app_port.parse::<u16>().unwrap(),
             app_max_age: app_max_age.parse::<usize>().unwrap(),
             app_domain,
             app_registr_duration: app_registr_duration.parse::<usize>().unwrap(),
