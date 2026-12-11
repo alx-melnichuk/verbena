@@ -8,7 +8,7 @@ mod tests {
     };
     use chrono::{Duration, SecondsFormat, Utc};
     use serde_json::json;
-    use vrb_common::{api_error::ApiError, consts, env_var, err};
+    use vrb_common::{api_error::ApiError, err};
     use vrb_tools::{config_app, send_email::config_smtp, token_coding};
 
     use crate::{
@@ -31,14 +31,15 @@ mod tests {
 
     #[actix_web::test]
     async fn test_registration_no_data() {
-        env_var::env_set_var(consts::SMTP_PATH_TEMPLATE, TEST_PATH_TEMPLATE);
+        let mut config_smtp = config_smtp::get_test_config();
+        config_smtp.smtp_path_template = TEST_PATH_TEMPLATE.into();
         let data_u = UserDbTest::users(&[USER]);
         #[rustfmt::skip]
         let app = test::init_service(
             App::new().service(registration)
                 .configure(UserRegistrCtrlTest::cfg_config_app(config_app::get_test_config()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp::get_test_config()))
+                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(UserRegistrDbTest::cfg_registr_db(UserRegistrDbTest::registrs(false)))
         ).await;
@@ -54,14 +55,15 @@ mod tests {
     }
     #[actix_web::test]
     async fn test_registration_empty_json_object() {
-        env_var::env_set_var(consts::SMTP_PATH_TEMPLATE, TEST_PATH_TEMPLATE);
+        let mut config_smtp = config_smtp::get_test_config();
+        config_smtp.smtp_path_template = TEST_PATH_TEMPLATE.into();
         let data_u = UserDbTest::users(&[USER]);
         #[rustfmt::skip]
         let app = test::init_service(
             App::new().service(registration)
                 .configure(UserRegistrCtrlTest::cfg_config_app(config_app::get_test_config()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp::get_test_config()))
+                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(UserRegistrDbTest::cfg_registr_db(UserRegistrDbTest::registrs(false)))
         ).await;
@@ -78,14 +80,15 @@ mod tests {
     }
     #[actix_web::test]
     async fn test_registration_invalid_dto_nickname_empty() {
-        env_var::env_set_var(consts::SMTP_PATH_TEMPLATE, TEST_PATH_TEMPLATE);
+        let mut config_smtp = config_smtp::get_test_config();
+        config_smtp.smtp_path_template = TEST_PATH_TEMPLATE.into();
         let data_u = UserDbTest::users(&[USER]);
         #[rustfmt::skip]
         let app = test::init_service(
             App::new().service(registration)
                 .configure(UserRegistrCtrlTest::cfg_config_app(config_app::get_test_config()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp::get_test_config()))
+                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(UserRegistrDbTest::cfg_registr_db(UserRegistrDbTest::registrs(false)))
         ).await;
@@ -109,14 +112,15 @@ mod tests {
     }
     #[actix_web::test]
     async fn test_registration_invalid_dto_nickname_min() {
-        env_var::env_set_var(consts::SMTP_PATH_TEMPLATE, TEST_PATH_TEMPLATE);
+        let mut config_smtp = config_smtp::get_test_config();
+        config_smtp.smtp_path_template = TEST_PATH_TEMPLATE.into();
         let data_u = UserDbTest::users(&[USER]);
         #[rustfmt::skip]
         let app = test::init_service(
             App::new().service(registration)
                 .configure(UserRegistrCtrlTest::cfg_config_app(config_app::get_test_config()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp::get_test_config()))
+                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(UserRegistrDbTest::cfg_registr_db(UserRegistrDbTest::registrs(false)))
         ).await;
@@ -140,14 +144,15 @@ mod tests {
     }
     #[actix_web::test]
     async fn test_registration_invalid_dto_nickname_max() {
-        env_var::env_set_var(consts::SMTP_PATH_TEMPLATE, TEST_PATH_TEMPLATE);
+        let mut config_smtp = config_smtp::get_test_config();
+        config_smtp.smtp_path_template = TEST_PATH_TEMPLATE.into();
         let data_u = UserDbTest::users(&[USER]);
         #[rustfmt::skip]
         let app = test::init_service(
             App::new().service(registration)
                 .configure(UserRegistrCtrlTest::cfg_config_app(config_app::get_test_config()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp::get_test_config()))
+                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(UserRegistrDbTest::cfg_registr_db(UserRegistrDbTest::registrs(false)))
         ).await;
@@ -171,14 +176,15 @@ mod tests {
     }
     #[actix_web::test]
     async fn test_registration_invalid_dto_nickname_wrong() {
-        env_var::env_set_var(consts::SMTP_PATH_TEMPLATE, TEST_PATH_TEMPLATE);
+        let mut config_smtp = config_smtp::get_test_config();
+        config_smtp.smtp_path_template = TEST_PATH_TEMPLATE.into();
         let data_u = UserDbTest::users(&[USER]);
         #[rustfmt::skip]
         let app = test::init_service(
             App::new().service(registration)
                 .configure(UserRegistrCtrlTest::cfg_config_app(config_app::get_test_config()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp::get_test_config()))
+                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(UserRegistrDbTest::cfg_registr_db(UserRegistrDbTest::registrs(false)))
         ).await;
@@ -202,14 +208,15 @@ mod tests {
     }
     #[actix_web::test]
     async fn test_registration_invalid_dto_email_empty() {
-        env_var::env_set_var(consts::SMTP_PATH_TEMPLATE, TEST_PATH_TEMPLATE);
+        let mut config_smtp = config_smtp::get_test_config();
+        config_smtp.smtp_path_template = TEST_PATH_TEMPLATE.into();
         let data_u = UserDbTest::users(&[USER]);
         #[rustfmt::skip]
         let app = test::init_service(
             App::new().service(registration)
                 .configure(UserRegistrCtrlTest::cfg_config_app(config_app::get_test_config()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp::get_test_config()))
+                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(UserRegistrDbTest::cfg_registr_db(UserRegistrDbTest::registrs(false)))
         ).await;
@@ -233,14 +240,15 @@ mod tests {
     }
     #[actix_web::test]
     async fn test_registration_invalid_dto_email_min() {
-        env_var::env_set_var(consts::SMTP_PATH_TEMPLATE, TEST_PATH_TEMPLATE);
+        let mut config_smtp = config_smtp::get_test_config();
+        config_smtp.smtp_path_template = TEST_PATH_TEMPLATE.into();
         let data_u = UserDbTest::users(&[USER]);
         #[rustfmt::skip]
         let app = test::init_service(
             App::new().service(registration)
                 .configure(UserRegistrCtrlTest::cfg_config_app(config_app::get_test_config()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp::get_test_config()))
+                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(UserRegistrDbTest::cfg_registr_db(UserRegistrDbTest::registrs(false)))
         ).await;
@@ -264,14 +272,15 @@ mod tests {
     }
     #[actix_web::test]
     async fn test_registration_invalid_dto_email_max() {
-        env_var::env_set_var(consts::SMTP_PATH_TEMPLATE, TEST_PATH_TEMPLATE);
+        let mut config_smtp = config_smtp::get_test_config();
+        config_smtp.smtp_path_template = TEST_PATH_TEMPLATE.into();
         let data_u = UserDbTest::users(&[USER]);
         #[rustfmt::skip]
         let app = test::init_service(
             App::new().service(registration)
                 .configure(UserRegistrCtrlTest::cfg_config_app(config_app::get_test_config()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp::get_test_config()))
+                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(UserRegistrDbTest::cfg_registr_db(UserRegistrDbTest::registrs(false)))
         ).await;
@@ -295,14 +304,15 @@ mod tests {
     }
     #[actix_web::test]
     async fn test_registration_invalid_dto_email_wrong() {
-        env_var::env_set_var(consts::SMTP_PATH_TEMPLATE, TEST_PATH_TEMPLATE);
+        let mut config_smtp = config_smtp::get_test_config();
+        config_smtp.smtp_path_template = TEST_PATH_TEMPLATE.into();
         let data_u = UserDbTest::users(&[USER]);
         #[rustfmt::skip]
         let app = test::init_service(
             App::new().service(registration)
                 .configure(UserRegistrCtrlTest::cfg_config_app(config_app::get_test_config()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp::get_test_config()))
+                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(UserRegistrDbTest::cfg_registr_db(UserRegistrDbTest::registrs(false)))
         ).await;
@@ -326,14 +336,15 @@ mod tests {
     }
     #[actix_web::test]
     async fn test_registration_invalid_dto_password_empty() {
-        env_var::env_set_var(consts::SMTP_PATH_TEMPLATE, TEST_PATH_TEMPLATE);
+        let mut config_smtp = config_smtp::get_test_config();
+        config_smtp.smtp_path_template = TEST_PATH_TEMPLATE.into();
         let data_u = UserDbTest::users(&[USER]);
         #[rustfmt::skip]
         let app = test::init_service(
             App::new().service(registration)
                 .configure(UserRegistrCtrlTest::cfg_config_app(config_app::get_test_config()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp::get_test_config()))
+                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(UserRegistrDbTest::cfg_registr_db(UserRegistrDbTest::registrs(false)))
         ).await;
@@ -357,14 +368,15 @@ mod tests {
     }
     #[actix_web::test]
     async fn test_registration_invalid_dto_password_min() {
-        env_var::env_set_var(consts::SMTP_PATH_TEMPLATE, TEST_PATH_TEMPLATE);
+        let mut config_smtp = config_smtp::get_test_config();
+        config_smtp.smtp_path_template = TEST_PATH_TEMPLATE.into();
         let data_u = UserDbTest::users(&[USER]);
         #[rustfmt::skip]
         let app = test::init_service(
             App::new().service(registration)
                 .configure(UserRegistrCtrlTest::cfg_config_app(config_app::get_test_config()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp::get_test_config()))
+                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(UserRegistrDbTest::cfg_registr_db(UserRegistrDbTest::registrs(false)))
         ).await;
@@ -388,14 +400,15 @@ mod tests {
     }
     #[actix_web::test]
     async fn test_registration_invalid_dto_password_max() {
-        env_var::env_set_var(consts::SMTP_PATH_TEMPLATE, TEST_PATH_TEMPLATE);
+        let mut config_smtp = config_smtp::get_test_config();
+        config_smtp.smtp_path_template = TEST_PATH_TEMPLATE.into();
         let data_u = UserDbTest::users(&[USER]);
         #[rustfmt::skip]
         let app = test::init_service(
             App::new().service(registration)
                 .configure(UserRegistrCtrlTest::cfg_config_app(config_app::get_test_config()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp::get_test_config()))
+                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(UserRegistrDbTest::cfg_registr_db(UserRegistrDbTest::registrs(false)))
         ).await;
@@ -419,14 +432,15 @@ mod tests {
     }
     #[actix_web::test]
     async fn test_registration_invalid_dto_password_wrong() {
-        env_var::env_set_var(consts::SMTP_PATH_TEMPLATE, TEST_PATH_TEMPLATE);
+        let mut config_smtp = config_smtp::get_test_config();
+        config_smtp.smtp_path_template = TEST_PATH_TEMPLATE.into();
         let data_u = UserDbTest::users(&[USER]);
         #[rustfmt::skip]
         let app = test::init_service(
             App::new().service(registration)
                 .configure(UserRegistrCtrlTest::cfg_config_app(config_app::get_test_config()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp::get_test_config()))
+                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(UserRegistrDbTest::cfg_registr_db(UserRegistrDbTest::registrs(false)))
         ).await;
@@ -450,7 +464,8 @@ mod tests {
     }
     #[actix_web::test]
     async fn test_registration_if_nickname_exists_in_users() {
-        env_var::env_set_var(consts::SMTP_PATH_TEMPLATE, TEST_PATH_TEMPLATE);
+        let mut config_smtp = config_smtp::get_test_config();
+        config_smtp.smtp_path_template = TEST_PATH_TEMPLATE.into();
         let data_u = UserDbTest::users(&[USER]);
         let nickname1 = data_u.0.get(0).unwrap().nickname.clone();
         let email1 = data_u.0.get(0).unwrap().email.clone();
@@ -459,15 +474,13 @@ mod tests {
             App::new().service(registration)
                 .configure(UserRegistrCtrlTest::cfg_config_app(config_app::get_test_config()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp::get_test_config()))
+                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(UserRegistrDbTest::cfg_registr_db(UserRegistrDbTest::registrs(false)))
         ).await;
         #[rustfmt::skip]
         let req = test::TestRequest::post().uri("/api/registration")
-            .set_json(RegistrUserDto {
-                nickname: nickname1, email: format!("A{}", email1), password: "passwordD2T2".to_string(),
-            })
+            .set_json(RegistrUserDto { nickname: nickname1, email: format!("A{}", email1), password: "passwordD2T2".to_string() })
             .to_request();
         let resp: dev::ServiceResponse = test::call_service(&app, req).await;
         // assert_eq!(resp.status(), StatusCode::CONFLICT); // 409
@@ -481,7 +494,8 @@ mod tests {
     }
     #[actix_web::test]
     async fn test_registration_if_email_exists_in_users() {
-        env_var::env_set_var(consts::SMTP_PATH_TEMPLATE, TEST_PATH_TEMPLATE);
+        let mut config_smtp = config_smtp::get_test_config();
+        config_smtp.smtp_path_template = TEST_PATH_TEMPLATE.into();
         let data_u = UserDbTest::users(&[USER]);
         let nickname1 = data_u.0.get(0).unwrap().nickname.clone();
         let email1 = data_u.0.get(0).unwrap().email.clone();
@@ -490,15 +504,13 @@ mod tests {
             App::new().service(registration)
                 .configure(UserRegistrCtrlTest::cfg_config_app(config_app::get_test_config()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp::get_test_config()))
+                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(UserRegistrDbTest::cfg_registr_db(UserRegistrDbTest::registrs(false)))
         ).await;
         #[rustfmt::skip]
         let req = test::TestRequest::post().uri("/api/registration")
-            .set_json(RegistrUserDto {
-                nickname: format!("A{}", nickname1), email: email1, password: "passwordD2T2".to_string(),
-            })
+            .set_json(RegistrUserDto { nickname: format!("A{}", nickname1), email: email1, password: "passwordD2T2".to_string() })
             .to_request();
         let resp: dev::ServiceResponse = test::call_service(&app, req).await;
         assert_eq!(resp.status(), StatusCode::CONFLICT); // 409
@@ -512,7 +524,8 @@ mod tests {
     }
     #[actix_web::test]
     async fn test_registration_if_nickname_exists_in_registr() {
-        env_var::env_set_var(consts::SMTP_PATH_TEMPLATE, TEST_PATH_TEMPLATE);
+        let mut config_smtp = config_smtp::get_test_config();
+        config_smtp.smtp_path_template = TEST_PATH_TEMPLATE.into();
         let data_u = UserDbTest::users(&[USER]);
         let registrs = UserRegistrDbTest::registrs(true);
         let nickname1 = registrs.get(0).unwrap().nickname.clone();
@@ -522,15 +535,13 @@ mod tests {
             App::new().service(registration)
                 .configure(UserRegistrCtrlTest::cfg_config_app(config_app::get_test_config()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp::get_test_config()))
+                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(UserRegistrDbTest::cfg_registr_db(registrs))
         ).await;
         #[rustfmt::skip]
         let req = test::TestRequest::post().uri("/api/registration")
-            .set_json(RegistrUserDto {
-                nickname: nickname1, email: format!("A{}", email1), password: "passwordD2T2".to_string(),
-            })
+            .set_json(RegistrUserDto { nickname: nickname1, email: format!("A{}", email1), password: "passwordD2T2".to_string() })
             .to_request();
         let resp: dev::ServiceResponse = test::call_service(&app, req).await;
         assert_eq!(resp.status(), StatusCode::CONFLICT); // 409
@@ -544,7 +555,8 @@ mod tests {
     }
     #[actix_web::test]
     async fn test_registration_if_email_exists_in_registr() {
-        env_var::env_set_var(consts::SMTP_PATH_TEMPLATE, TEST_PATH_TEMPLATE);
+        let mut config_smtp = config_smtp::get_test_config();
+        config_smtp.smtp_path_template = TEST_PATH_TEMPLATE.into();
         let data_u = UserDbTest::users(&[USER]);
         let registrs = UserRegistrDbTest::registrs(true);
         let nickname1 = registrs.get(0).unwrap().nickname.clone();
@@ -554,15 +566,13 @@ mod tests {
             App::new().service(registration)
                 .configure(UserRegistrCtrlTest::cfg_config_app(config_app::get_test_config()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp::get_test_config()))
+                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(UserRegistrDbTest::cfg_registr_db(registrs))
         ).await;
         #[rustfmt::skip]
         let req = test::TestRequest::post().uri("/api/registration")
-            .set_json(RegistrUserDto {
-                nickname: format!("A{}", nickname1), email: email1, password: "passwordD2T2".to_string(),
-            })
+            .set_json(RegistrUserDto { nickname: format!("A{}", nickname1), email: email1, password: "passwordD2T2".to_string() })
             .to_request();
         let resp: dev::ServiceResponse = test::call_service(&app, req).await;
         assert_eq!(resp.status(), StatusCode::CONFLICT); // 409
@@ -576,7 +586,8 @@ mod tests {
     }
     #[actix_web::test]
     async fn test_registration_err_jsonwebtoken_encode() {
-        env_var::env_set_var(consts::SMTP_PATH_TEMPLATE, TEST_PATH_TEMPLATE);
+        let mut config_smtp = config_smtp::get_test_config();
+        config_smtp.smtp_path_template = TEST_PATH_TEMPLATE.into();
         let data_u = UserDbTest::users(&[USER]);
         let mut config_jwt = config_jwt::tests::get_config();
         config_jwt.jwt_secret = "".to_string();
@@ -586,7 +597,7 @@ mod tests {
             App::new().service(registration)
                 .configure(UserRegistrCtrlTest::cfg_config_app(config_app::get_test_config()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt))
-                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp::get_test_config()))
+                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(UserRegistrDbTest::cfg_registr_db(UserRegistrDbTest::registrs(false)))
         ).await;
@@ -608,7 +619,8 @@ mod tests {
     }
     #[actix_web::test]
     async fn test_registration_new_user() {
-        env_var::env_set_var(consts::SMTP_PATH_TEMPLATE, TEST_PATH_TEMPLATE);
+        let mut config_smtp = config_smtp::get_test_config();
+        config_smtp.smtp_path_template = TEST_PATH_TEMPLATE.into();
         let registrs = UserRegistrDbTest::registrs(true);
         let user_registr1 = registrs.get(0).unwrap().clone();
         let data_u = UserDbTest::users(&[USER]);
@@ -617,7 +629,7 @@ mod tests {
             App::new().service(registration)
                 .configure(UserRegistrCtrlTest::cfg_config_app(config_app::get_test_config()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp::get_test_config()))
+                .configure(UserRegistrCtrlTest::cfg_mailer(config_smtp))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(UserRegistrDbTest::cfg_registr_db(UserRegistrDbTest::registrs(false)))
         ).await;

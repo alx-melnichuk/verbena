@@ -8,7 +8,7 @@ mod tests {
     };
     use chrono::{Duration, SecondsFormat, Utc};
     use serde_json::json;
-    use vrb_common::{api_error::ApiError, consts, env_var, err};
+    use vrb_common::{api_error::ApiError, err};
     use vrb_tools::{config_app, send_email::config_smtp, token_coding};
 
     use crate::{
@@ -32,14 +32,15 @@ mod tests {
 
     #[actix_web::test]
     async fn test_recovery_no_data() {
-        env_var::env_set_var(consts::SMTP_PATH_TEMPLATE, TEST_PATH_TEMPLATE);
+        let mut config_smtp = config_smtp::get_test_config();
+        config_smtp.smtp_path_template = TEST_PATH_TEMPLATE.into();
         let data_u = UserDbTest::users(&[USER]);
         #[rustfmt::skip]
         let app = test::init_service(
             App::new().service(recovery)
                 .configure(UserRecoveryCtrlTest::cfg_config_app(config_app::get_test_config()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserRecoveryCtrlTest::cfg_mailer(config_smtp::get_test_config()))
+                .configure(UserRecoveryCtrlTest::cfg_mailer(config_smtp))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(UserRecoveryDbTest::cfg_recovery_db(UserRecoveryDbTest::recoveries(None)))
         ).await;
@@ -58,14 +59,15 @@ mod tests {
     }
     #[actix_web::test]
     async fn test_recovery_empty_json_object() {
-        env_var::env_set_var(consts::SMTP_PATH_TEMPLATE, TEST_PATH_TEMPLATE);
+        let mut config_smtp = config_smtp::get_test_config();
+        config_smtp.smtp_path_template = TEST_PATH_TEMPLATE.into();
         let data_u = UserDbTest::users(&[USER]);
         #[rustfmt::skip]
         let app = test::init_service(
             App::new().service(recovery)
                 .configure(UserRecoveryCtrlTest::cfg_config_app(config_app::get_test_config()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserRecoveryCtrlTest::cfg_mailer(config_smtp::get_test_config()))
+                .configure(UserRecoveryCtrlTest::cfg_mailer(config_smtp))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(UserRecoveryDbTest::cfg_recovery_db(UserRecoveryDbTest::recoveries(None)))
         ).await;
@@ -83,14 +85,15 @@ mod tests {
     }
     #[actix_web::test]
     async fn test_recovery_invalid_dto_email_empty() {
-        env_var::env_set_var(consts::SMTP_PATH_TEMPLATE, TEST_PATH_TEMPLATE);
+        let mut config_smtp = config_smtp::get_test_config();
+        config_smtp.smtp_path_template = TEST_PATH_TEMPLATE.into();
         let data_u = UserDbTest::users(&[USER]);
         #[rustfmt::skip]
         let app = test::init_service(
             App::new().service(recovery)
                 .configure(UserRecoveryCtrlTest::cfg_config_app(config_app::get_test_config()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserRecoveryCtrlTest::cfg_mailer(config_smtp::get_test_config()))
+                .configure(UserRecoveryCtrlTest::cfg_mailer(config_smtp))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(UserRecoveryDbTest::cfg_recovery_db(UserRecoveryDbTest::recoveries(None)))
         ).await;
@@ -110,14 +113,15 @@ mod tests {
     }
     #[actix_web::test]
     async fn test_recovery_invalid_dto_email_min() {
-        env_var::env_set_var(consts::SMTP_PATH_TEMPLATE, TEST_PATH_TEMPLATE);
+        let mut config_smtp = config_smtp::get_test_config();
+        config_smtp.smtp_path_template = TEST_PATH_TEMPLATE.into();
         let data_u = UserDbTest::users(&[USER]);
         #[rustfmt::skip]
         let app = test::init_service(
             App::new().service(recovery)
                 .configure(UserRecoveryCtrlTest::cfg_config_app(config_app::get_test_config()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserRecoveryCtrlTest::cfg_mailer(config_smtp::get_test_config()))
+                .configure(UserRecoveryCtrlTest::cfg_mailer(config_smtp))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(UserRecoveryDbTest::cfg_recovery_db(UserRecoveryDbTest::recoveries(None)))
         ).await;
@@ -137,14 +141,15 @@ mod tests {
     }
     #[actix_web::test]
     async fn test_recovery_invalid_dto_email_max() {
-        env_var::env_set_var(consts::SMTP_PATH_TEMPLATE, TEST_PATH_TEMPLATE);
+        let mut config_smtp = config_smtp::get_test_config();
+        config_smtp.smtp_path_template = TEST_PATH_TEMPLATE.into();
         let data_u = UserDbTest::users(&[USER]);
         #[rustfmt::skip]
         let app = test::init_service(
             App::new().service(recovery)
                 .configure(UserRecoveryCtrlTest::cfg_config_app(config_app::get_test_config()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserRecoveryCtrlTest::cfg_mailer(config_smtp::get_test_config()))
+                .configure(UserRecoveryCtrlTest::cfg_mailer(config_smtp))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(UserRecoveryDbTest::cfg_recovery_db(UserRecoveryDbTest::recoveries(None)))
         ).await;
@@ -164,14 +169,15 @@ mod tests {
     }
     #[actix_web::test]
     async fn test_recovery_invalid_dto_email_wrong() {
-        env_var::env_set_var(consts::SMTP_PATH_TEMPLATE, TEST_PATH_TEMPLATE);
+        let mut config_smtp = config_smtp::get_test_config();
+        config_smtp.smtp_path_template = TEST_PATH_TEMPLATE.into();
         let data_u = UserDbTest::users(&[USER]);
         #[rustfmt::skip]
         let app = test::init_service(
             App::new().service(recovery)
                 .configure(UserRecoveryCtrlTest::cfg_config_app(config_app::get_test_config()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserRecoveryCtrlTest::cfg_mailer(config_smtp::get_test_config()))
+                .configure(UserRecoveryCtrlTest::cfg_mailer(config_smtp))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(UserRecoveryDbTest::cfg_recovery_db(UserRecoveryDbTest::recoveries(None)))
         ).await;
@@ -191,7 +197,8 @@ mod tests {
     }
     #[actix_web::test]
     async fn test_recovery_if_user_with_email_not_exist() {
-        env_var::env_set_var(consts::SMTP_PATH_TEMPLATE, TEST_PATH_TEMPLATE);
+        let mut config_smtp = config_smtp::get_test_config();
+        config_smtp.smtp_path_template = TEST_PATH_TEMPLATE.into();
         let data_u = UserDbTest::users(&[USER]);
         let email = format!("A{}", data_u.0.get(0).unwrap().email.clone());
         #[rustfmt::skip]
@@ -199,7 +206,7 @@ mod tests {
             App::new().service(recovery)
                 .configure(UserRecoveryCtrlTest::cfg_config_app(config_app::get_test_config()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserRecoveryCtrlTest::cfg_mailer(config_smtp::get_test_config()))
+                .configure(UserRecoveryCtrlTest::cfg_mailer(config_smtp))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(UserRecoveryDbTest::cfg_recovery_db(UserRecoveryDbTest::recoveries(None)))
         ).await;
@@ -219,7 +226,8 @@ mod tests {
     }
     #[actix_web::test]
     async fn test_recovery_if_user_recovery_not_exist() {
-        env_var::env_set_var(consts::SMTP_PATH_TEMPLATE, TEST_PATH_TEMPLATE);
+        let mut config_smtp = config_smtp::get_test_config();
+        config_smtp.smtp_path_template = TEST_PATH_TEMPLATE.into();
         let data_u = UserDbTest::users(&[USER]);
         let user1_id = data_u.0.get(0).unwrap().id;
         let user1_email = data_u.0.get(0).unwrap().email.clone();
@@ -230,7 +238,7 @@ mod tests {
             App::new().service(recovery)
                 .configure(UserRecoveryCtrlTest::cfg_config_app(config_app::get_test_config()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserRecoveryCtrlTest::cfg_mailer(config_smtp::get_test_config()))
+                .configure(UserRecoveryCtrlTest::cfg_mailer(config_smtp))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(UserRecoveryDbTest::cfg_recovery_db(recoveries))
         ).await;
@@ -258,7 +266,8 @@ mod tests {
     }
     #[actix_web::test]
     async fn test_recovery_if_user_recovery_already_exists() {
-        env_var::env_set_var(consts::SMTP_PATH_TEMPLATE, TEST_PATH_TEMPLATE);
+        let mut config_smtp = config_smtp::get_test_config();
+        config_smtp.smtp_path_template = TEST_PATH_TEMPLATE.into();
         let data_u = UserDbTest::users(&[USER]);
         let user1_id = data_u.0.get(0).unwrap().id;
         let user1_email = data_u.0.get(0).unwrap().email.clone();
@@ -269,7 +278,7 @@ mod tests {
             App::new().service(recovery)
                 .configure(UserRecoveryCtrlTest::cfg_config_app(config_app::get_test_config()))
                 .configure(config_jwt::tests::cfg_config_jwt(config_jwt::tests::get_config()))
-                .configure(UserRecoveryCtrlTest::cfg_mailer(config_smtp::get_test_config()))
+                .configure(UserRecoveryCtrlTest::cfg_mailer(config_smtp))
                 .configure(UserDbTest::cfg_user_db(data_u))
                 .configure(UserRecoveryDbTest::cfg_recovery_db(recoveries))
         ).await;
@@ -297,7 +306,8 @@ mod tests {
     }
     #[actix_web::test]
     async fn test_recovery_err_jsonwebtoken_encode() {
-        env_var::env_set_var(consts::SMTP_PATH_TEMPLATE, TEST_PATH_TEMPLATE);
+        let mut config_smtp = config_smtp::get_test_config();
+        config_smtp.smtp_path_template = TEST_PATH_TEMPLATE.into();
         let data_u = UserDbTest::users(&[USER]);
         let user1_email = data_u.0.get(0).unwrap().email.clone();
         let mut config_jwt = config_jwt::tests::get_config();
@@ -307,7 +317,7 @@ mod tests {
             App::new().service(recovery)
             .configure(UserRecoveryCtrlTest::cfg_config_app(config_app::get_test_config()))
             .configure(config_jwt::tests::cfg_config_jwt(config_jwt))
-            .configure(UserRecoveryCtrlTest::cfg_mailer(config_smtp::get_test_config()))
+            .configure(UserRecoveryCtrlTest::cfg_mailer(config_smtp))
             .configure(UserDbTest::cfg_user_db(data_u))
             .configure(UserRecoveryDbTest::cfg_recovery_db(UserRecoveryDbTest::recoveries(None)))
         ).await;
