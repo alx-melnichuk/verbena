@@ -32,7 +32,7 @@ impl ValidationError {
     }
     pub fn add_param<'a, T: Serialize>(&mut self, name: Cow<'a, str>, val: &T) -> Self {
         self.params.insert(name.to_string().into(), to_value(val).unwrap());
-        self.to_owned()
+        self.clone()
     }
 }
 
