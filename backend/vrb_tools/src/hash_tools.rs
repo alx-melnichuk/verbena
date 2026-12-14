@@ -29,7 +29,7 @@ pub fn encode_hash(param: impl Into<String>) -> Result<String, String> {
         .map_err(|e| format!("{}{}", ERR_HASHING_ERR, e.to_string()))?
         .to_string();
 
-    Ok(param_hash.to_owned())
+    Ok(param_hash)
 }
 
 /// Compare the hash for the value with the specified one.
