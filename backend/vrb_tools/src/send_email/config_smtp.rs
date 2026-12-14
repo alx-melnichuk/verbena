@@ -31,7 +31,7 @@ impl ConfigSmtp {
         let smtp_pass = pass.to_string();
         let smtp_sender = smtp_user.clone();
         // Path to letter text templates.
-        let smtp_path_template = env::var(consts::SMTP_PATH_TEMPLATE).unwrap_or(PATH_TEMPLATE.to_owned());
+        let smtp_path_template = env::var(consts::SMTP_PATH_TEMPLATE).unwrap_or(PATH_TEMPLATE.into());
         let not_send_letter = env::var(consts::SMTP_NOT_SEND_LETTER).unwrap_or(NOT_SEND_LETTER.to_string());
         let smtp_not_send_letter = parser::parse_bool(&not_send_letter).unwrap();
         let save_letter = env::var(consts::SMTP_SAVE_LETTER).unwrap_or(SAVE_LETTER.to_string());
@@ -52,7 +52,7 @@ impl ConfigSmtp {
 
 pub fn get_test_config() -> ConfigSmtp {
     // Path to letter text templates.
-    let smtp_path_template = env::var(consts::SMTP_PATH_TEMPLATE).unwrap_or(PATH_TEMPLATE.to_owned());
+    let smtp_path_template = env::var(consts::SMTP_PATH_TEMPLATE).unwrap_or(PATH_TEMPLATE.into());
     ConfigSmtp {
         smtp_host: "127.0.0.1".to_string(),
         smtp_pass: "pass".to_string(),
