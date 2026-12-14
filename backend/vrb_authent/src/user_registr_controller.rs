@@ -78,7 +78,7 @@ pub fn configure(config: &mut web::ServiceConfig) {
             ("Nickname" = (summary = "Nickname already used",
                 description = "The nickname value has already been used.",
                 value = json!(ApiError::new(409, err::MSG_NICKNAME_ALREADY_USE)))),
-            ("Email" = (summary = "Email already used", 
+            ("Email" = (summary = "Email already used",
                 description = "The email value has already been used.",
                 value = json!(ApiError::new(409, err::MSG_EMAIL_ALREADY_USE))))
         )),
@@ -89,9 +89,9 @@ pub fn configure(config: &mut web::ServiceConfig) {
                     .validate().err().unwrap()) )),
         (status = 422, description = "Token encoding error.", body = ApiError,
             example = json!(ApiError::create(422, err::MSG_JSON_WEB_TOKEN_ENCODE, "InvalidKeyFormat"))),
-        (status = 500, description = "Error while calculating the password hash.", body = ApiError, 
+        (status = 500, description = "Error while calculating the password hash.", body = ApiError,
             example = json!(ApiError::create(500, err::MSG_ERROR_HASHING_PASSWORD, "Parameter is empty."))),
-        (status = 507, description = "Database error.", body = ApiError, 
+        (status = 507, description = "Database error.", body = ApiError,
             example = json!(ApiError::create(507, err::MSG_DATABASE, "Error while querying the database."))),
         (status = 510, description = "Error sending email.", body = ApiError,
             example = json!(ApiError::create(510, err::MSG_ERROR_SENDING_EMAIL, "The mail server is overloaded."))),
@@ -254,8 +254,8 @@ pub async fn registration(
 #[utoipa::path(
     responses(
         (status = 201, description = "New user profile.", body = ConfirmRegistrUserResponseDto,
-            example = json!(ConfirmRegistrUserResponseDto { id: 120, nickname: "james_miller".to_owned()
-                , email: "james_miller@gmail.us".to_owned(), created_at: Utc::now() })
+            example = json!(ConfirmRegistrUserResponseDto { id: 120, nickname: "james_miller".into()
+                , email: "james_miller@gmail.us".into(), created_at: Utc::now() })
         ),
         (status = 401, description = "The token is invalid or expired.", body = ApiError,
             example = json!(ApiError::create(401, err::MSG_INVALID_OR_EXPIRED_TOKEN, "InvalidToken"))),
