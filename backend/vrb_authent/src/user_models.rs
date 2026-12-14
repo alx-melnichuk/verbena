@@ -138,9 +138,9 @@ pub struct CreateUser {
 impl CreateUser {
     pub fn new(nickname: &str, email: &str, password: &str, role: Option<UserRole>) -> Self {
         CreateUser {
-            nickname: nickname.to_owned(),
-            email: email.to_owned(),
-            password: password.to_owned(),
+            nickname: nickname.into(),
+            email: email.into(),
+            password: password.into(),
             role: role.clone(),
         }
     }
@@ -236,7 +236,7 @@ impl UserMock {
         format!("{}#", nickname)
     }
     pub fn email_min() -> String {
-        let suffix = "@us".to_owned();
+        let suffix = "@us";
         let email_min: usize = EMAIL_MIN.into();
         let email: String = (0..(email_min - 1 - suffix.len())).map(|_| 'a').collect();
         format!("{}{}", email, suffix)
@@ -250,7 +250,7 @@ impl UserMock {
         format!("{}@{}{}", prefix, suffix, domain)
     }
     pub fn email_wrong() -> String {
-        let suffix = "@".to_owned();
+        let suffix = "@";
         let email_min: usize = EMAIL_MIN.into();
         let email: String = (0..(email_min - suffix.len())).map(|_| 'a').collect();
         format!("{}{}", email, suffix)
