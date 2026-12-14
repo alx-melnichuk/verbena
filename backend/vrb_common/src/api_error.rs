@@ -50,13 +50,10 @@ impl ApiError {
         ApiError::new(status, &format!("{}; {}", message, text))
     }
     /// Convert value from u16 to StatusCode (or default value).
+    #[rustfmt::skip]
     pub fn u16_to_status_or_default(status: u16) -> StatusCode {
         let default_value = StatusCode::INTERNAL_SERVER_ERROR;
-        if status > 0 {
-            StatusCode::from_u16(status).unwrap_or(default_value)
-        } else {
-            default_value
-        }
+        if status > 0 { StatusCode::from_u16(status).unwrap_or(default_value) } else { default_value }
     }
     /// Default value of the "status" field.
     pub fn default_status() -> u16 {
@@ -75,12 +72,12 @@ impl ApiError {
         if self.status != status {
             self.status = status;
         }
-        self.to_owned()
+        self.clone()
     }
     /// Add a new parameter to the "params" field.
     pub fn add_param<'a, T: Serialize>(&mut self, name: borrow::Cow<'a, str>, val: &T) -> Self {
         self.params.insert(name.to_string().into(), to_value(val).unwrap());
-        self.to_owned()
+        self.clone()
     }
     /// Convert the "status" field to "StatusCode" type.
     pub fn status_code(&self) -> StatusCode {
