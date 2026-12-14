@@ -48,13 +48,13 @@ pub trait ChatWsBlck {
         match event.ews_type() {
             EWSType::Block => {
                 // {"block": "User2"}
-                let block = event.get_string("block").unwrap_or("".to_owned());
+                let block = event.get_string("block").unwrap_or("".into());
                 self.handle_ews_block_add_task(&block, true, fn_block_user, ctx)?;
                 Ok(true)
             }
             EWSType::Unblock => {
                 // {"unblock": "User2"}
-                let block = event.get_string("unblock").unwrap_or("".to_owned());
+                let block = event.get_string("unblock").unwrap_or("".into());
                 self.handle_ews_block_add_task(&block, false, fn_block_user, ctx)?;
                 Ok(true)
             }

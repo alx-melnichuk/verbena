@@ -168,7 +168,7 @@ impl AssistantChatMsg for ChatWsAssistant {
 
     /** Change a user's message in a chat. */
     async fn execute_modify_chat_message(&self, id: i32, user_id: i32, new_msg: &str) -> Result<Option<ChatMessage>, ApiError> {
-        let modify_chat_message = ModifyChatMessage::new(new_msg.to_owned());
+        let modify_chat_message = ModifyChatMessage::new(new_msg.into());
         // Modify an entity (chat_message).
         self.chat_message_db
             .modify_chat_message(id, user_id, modify_chat_message)

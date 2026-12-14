@@ -86,7 +86,7 @@ pub trait ChatWsMsg {
         let msg_info = self.get_msg_info();
         let room_id = msg_info.room_id;
         let user_name = msg_info.user_name.clone();
-        let msg = msg.to_owned();
+        let msg: String = msg.into();
         debug!("handle_ews_msg_add_task() room_id: {room_id}, user_name: {user_name}, msg: {msg}");
         // Check if this field is not empty
         chat_ws_tools::check_is_not_empty(&msg, "msg")?;
@@ -105,12 +105,12 @@ pub trait ChatWsMsg {
             // Create a new user message in the chat.
             let result = execute_create_chat_message(stream_id, user_id, &msg, fn_chat_msg).await;
             if let Err(err) = result {
-                return addr.do_send(AsyncResultError(err.status, err.message.to_string()));
+                return addr.do_send(AsyncResultError(err.status, err.message.into()));
             }
             let opt_chat_message = result.unwrap();
             if opt_chat_message.is_none() {
                 let message = format!("{}; stream_id: {}", err::MSG_STREAM_NOT_FOUND, stream_id);
-                return addr.do_send(AsyncResultError(StatusCode::NOT_FOUND.as_u16(), message.to_string())); // 404
+                return addr.do_send(AsyncResultError(StatusCode::NOT_FOUND.as_u16(), message.into())); // 404
             }
             let ch_msg = opt_chat_message.unwrap();
             // Send the "AsyncResultSendText" command for execution.
@@ -133,7 +133,7 @@ pub trait ChatWsMsg {
         let room_id = msg_info.room_id;
         let user_name = msg_info.user_name.clone();
         debug!("handle_ews_msg_cut_add_task() room_id: {room_id}, user_name: {user_name}, msg_id: {id}");
-        let msg_cut = "".to_owned();
+        let msg_cut: String = "".into();
         // Check if this field is required
         chat_ws_tools::check_is_greater_than(id, 0, "id")?;
         // Check if there is an joined room
@@ -178,7 +178,7 @@ pub trait ChatWsMsg {
         let room_id = msg_info.room_id;
         let user_name = msg_info.user_name.clone();
         debug!("handle_ews_msg_put_add_task() room_id: {room_id}, user_name: {user_name}, msg_id: {id}, msg_put: {msg_put}");
-        let msg_put = msg_put.to_owned();
+        let msg_put: String = msg_put.into();
         // Check if this field is not empty
         chat_ws_tools::check_is_not_empty(&msg_put, "msgPut")?;
         // Check if this field is required

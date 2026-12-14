@@ -98,7 +98,7 @@ impl From<ChatMessage> for ChatMessageDto {
             id: chat_message.id,
             date: chat_message.date_created.clone(),
             member: chat_message.user_name.clone(),
-            msg: chat_message.msg.unwrap_or("".to_owned()),
+            msg: chat_message.msg.unwrap_or("".into()),
             date_edt: chat_message.date_changed.clone(),
             date_rmv: chat_message.date_removed.clone(),
         }
@@ -138,7 +138,7 @@ impl CreateChatMessage {
         CreateChatMessage {
             stream_id,
             user_id,
-            msg: msg.to_owned(),
+            msg: msg.into(),
         }
     }
 }

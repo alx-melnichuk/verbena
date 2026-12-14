@@ -704,11 +704,8 @@ pub mod tests {
             let stream_owner = ChatMessageDbTest::user_ids().get(idx_stream_id).unwrap().clone();
 
             let stream2_id = ChatMessageDbTest::stream_ids().get(2).unwrap().clone();
-            let stream_state: String = if stream_id == stream2_id {
-                "stopped".to_owned()
-            } else {
-                "preparing".to_owned()
-            };
+            #[rustfmt::skip]
+            let stream_state: String = if stream_id == stream2_id { "stopped".into() } else { "preparing".into() };
 
             let mut is_blocked = false;
             if let Some(user_id) = opt_user_id {
