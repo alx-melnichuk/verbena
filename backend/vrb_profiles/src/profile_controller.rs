@@ -651,8 +651,8 @@ pub async fn put_profile(
         }
     }
 
-    let nickname = modify_user_profile_dto.nickname.clone().unwrap_or("".to_owned());
-    let email = modify_user_profile_dto.email.clone().unwrap_or("".to_owned());
+    let nickname = modify_user_profile_dto.nickname.clone().unwrap_or("".into());
+    let email = modify_user_profile_dto.email.clone().unwrap_or("".into());
     let nickname2 = nickname.clone();
     let email2 = email.clone();
 
@@ -759,7 +759,7 @@ pub async fn put_profile(
     let mut modify_user_profile: ModifyUserProfile = modify_user_profile_dto.into();
     modify_user_profile.avatar = avatar;
 
-    let mut path_old_avatar_file: String = "".to_owned();
+    let mut path_old_avatar_file: String = "".into();
 
     if modify_user_profile.avatar.is_some() {
         // Get the current value of the 'avatar' field.
