@@ -25,33 +25,39 @@ pub struct ConfigPrfl {
     pub prfl_avatar_max_width: u32,
     // Maximum height of avatar image after saving.
     pub prfl_avatar_max_height: u32,
+    // Directory for storing logo files.
+    pub strm_logo_files_dir: String,
 }
 
 impl ConfigPrfl {
     pub fn init_by_env() -> Self {
-        let avatar_files_dir = env::var(consts::PRFL_AVATAR_FILES_DIR).unwrap_or(consts::AVATAR_FILES_DIR.to_owned());
+        let avatar_files_dir = env::var(consts::PRFL_AVATAR_FILES_DIR).unwrap_or(consts::AVATAR_FILES_DIR.into());
         let path_dir: PathBuf = PathBuf::from(avatar_files_dir).iter().collect();
-        let prfl_avatar_files_dir = path_dir.to_str().unwrap().to_owned();
+        let prfl_avatar_files_dir = path_dir.to_str().unwrap().into();
 
-        let max_size = AVATAR_MAX_SIZE.to_owned();
+        let max_size = AVATAR_MAX_SIZE.into();
         let avatar_max_size = env::var(consts::PRFL_AVATAR_MAX_SIZE).unwrap_or(max_size).trim().parse().unwrap();
 
         #[rustfmt::skip]
-        let valid_types = env::var(consts::PRFL_AVATAR_VALID_TYPES).unwrap_or(AVATAR_VALID_TYPES.to_owned())
+        let valid_types = env::var(consts::PRFL_AVATAR_VALID_TYPES).unwrap_or(AVATAR_VALID_TYPES.into())
             .to_lowercase();
         let avatar_valid_types: Vec<String> = Self::get_avatar_valid_types_by_str(&valid_types).unwrap();
 
-        let avatar_ext = env::var(consts::PRFL_AVATAR_EXT).unwrap_or("".to_owned());
+        let avatar_ext = env::var(consts::PRFL_AVATAR_EXT).unwrap_or("".into());
         #[rustfmt::skip]
         let prfl_avatar_ext = if Self::avatar_ext_validate(&avatar_ext) { Some(avatar_ext) } else { None };
 
-        let max_width = AVATAR_MAX_WIDTH.to_owned();
+        let max_width = AVATAR_MAX_WIDTH.into();
         #[rustfmt::skip]
         let avatar_max_width: u32 = env::var(consts::PRFL_AVATAR_MAX_WIDTH).unwrap_or(max_width).trim().parse().unwrap();
 
-        let max_height = AVATAR_MAX_HEIGHT.to_owned();
+        let max_height = AVATAR_MAX_HEIGHT.into();
         #[rustfmt::skip]
         let avatar_max_height: u32 = env::var(consts::PRFL_AVATAR_MAX_HEIGHT).unwrap_or(max_height).trim().parse().unwrap();
+
+        let logo_files_dir = env::var(consts::STRM_LOGO_FILES_DIR).unwrap_or(consts::LOGO_FILES_DIR.to_string());
+        let path_dir: PathBuf = PathBuf::from(logo_files_dir).iter().collect();
+        let strm_logo_files_dir = path_dir.to_str().unwrap().to_string();
 
         ConfigPrfl {
             prfl_avatar_files_dir,
@@ -60,15 +66,16 @@ impl ConfigPrfl {
             prfl_avatar_ext,
             prfl_avatar_max_width: avatar_max_width,
             prfl_avatar_max_height: avatar_max_height,
+            strm_logo_files_dir,
         }
     }
 
     pub fn image_types() -> Vec<String> {
         vec![
-            IMAGE_BMP.essence_str().to_owned(),
-            IMAGE_GIF.essence_str().to_owned(),
-            IMAGE_JPEG.essence_str().to_owned(),
-            IMAGE_PNG.essence_str().to_owned(),
+            IMAGE_BMP.essence_str().into(),
+            IMAGE_GIF.essence_str().into(),
+            IMAGE_JPEG.essence_str().into(),
+            IMAGE_PNG.essence_str().into(),
         ]
     }
     pub fn get_types(image_types: Vec<String>) -> Vec<String> {
@@ -97,18 +104,19 @@ impl ConfigPrfl {
     }
     fn avatar_ext_validate(value: &str) -> bool {
         let type_list: Vec<String> = Self::get_types(Self::image_types());
-        value.len() > 0 && type_list.contains(&value.to_owned())
+        value.len() > 0 && type_list.contains(&value.into())
     }
 }
 
 #[cfg(all(test, feature = "mockdata"))]
 pub fn get_test_config() -> ConfigPrfl {
     ConfigPrfl {
-        prfl_avatar_files_dir: "./tmp".to_owned(),
+        prfl_avatar_files_dir: "./tmp".into(),
         prfl_avatar_max_size: AVATAR_MAX_SIZE.parse().unwrap(),
-        prfl_avatar_valid_types: vec![IMAGE_JPEG.essence_str().to_owned(), IMAGE_PNG.essence_str().to_owned()],
+        prfl_avatar_valid_types: vec![IMAGE_JPEG.essence_str().into(), IMAGE_PNG.essence_str().into()],
         prfl_avatar_ext: None,
         prfl_avatar_max_width: AVATAR_MAX_WIDTH.parse().unwrap(),
         prfl_avatar_max_height: AVATAR_MAX_HEIGHT.parse().unwrap(),
+        strm_logo_files_dir: "./tmp".into(),
     }
 }
