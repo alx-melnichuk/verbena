@@ -131,7 +131,7 @@ impl ChatWsSession {
         match event.ews_type() {
             EWSType::Echo => {
                 // {"echo": "text1"}
-                let echo = event.get_string("echo").unwrap_or("".to_owned());
+                let echo = event.get_string("echo").unwrap_or("".into());
                 // Check if this field is required
                 if let Err(err) = chat_ws_tools::check_is_not_empty(&echo, "echo") {
                     ctx.text(to_string(&err).unwrap());
@@ -156,7 +156,7 @@ impl ChatWsSession {
             EWSType::Join => {
                 // {"join": 1}
                 let room_id = event.get_i32("join").unwrap_or_default(); // (0);
-                let access = event.get_string("access").unwrap_or("".to_owned());
+                let access = event.get_string("access").unwrap_or("".into());
                 if let Err(err) = self.handle_ews_join_add_task(room_id, &access, ctx) {
                     ctx.text(to_string(&err).unwrap());
                 }
@@ -179,7 +179,7 @@ impl ChatWsSession {
             }
             EWSType::Name => {
                 // {"name": "User1"}
-                let new_name = event.get_string("name").unwrap_or("".to_owned());
+                let new_name = event.get_string("name").unwrap_or("".into());
                 if let Err(err) = self.handle_ews_name(&new_name, ctx) {
                     ctx.text(to_string(&err).unwrap());
                 }
@@ -319,7 +319,7 @@ impl ChatWsSession {
 
         let user_name = self.user_name.clone();
         if new_name.len() > 0 && !user_name.eq(&new_name) {
-            self.user_name = new_name.to_owned().clone();
+            self.user_name = new_name.into();
         }
         let name = self.user_name.clone();
         ctx.text(to_string(&NameEWS { name }).unwrap());

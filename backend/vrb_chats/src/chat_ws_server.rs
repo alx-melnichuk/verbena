@@ -98,7 +98,7 @@ impl ChatWsServer {
             return;
         }
         let room_info = opt_room_info.unwrap();
-        let command_srv = CommandSrv::Chat(ChatMsgSsn(msg.to_owned()));
+        let command_srv = CommandSrv::Chat(ChatMsgSsn(msg.into()));
         let mut buff_ids_to_delete: Vec<u32> = Vec::new();
         // Clears the map, returning all key-value pairs as an iterator. Keeps the allocated memory for reuse.
         for (client_id, client_info) in room_info.map.iter() {
@@ -272,7 +272,7 @@ impl Handler<LeaveRoom> for ChatWsServer {
 
             if let Some(client_info) = opt_recipient {
                 if client_info.client.connected() {
-                    client_info.client.do_send(CommandSrv::Chat(ChatMsgSsn(leave_str.to_owned())));
+                    client_info.client.do_send(CommandSrv::Chat(ChatMsgSsn(leave_str.clone())));
                 }
             }
         }
