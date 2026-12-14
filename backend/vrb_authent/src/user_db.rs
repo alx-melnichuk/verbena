@@ -513,9 +513,9 @@ pub mod tests {
         pub fn profile(user_id: i32) -> Profile {
             let descript = format!("descript_{}", user_id);
             #[rustfmt::skip]
-            let theme = if user_id % 2 == 0 { PROFILE_THEME_DARK.to_owned() } else { PROFILE_THEME_LIGHT_DEF.to_owned() };
+            let theme = if user_id % 2 == 0 { PROFILE_THEME_DARK.into() } else { PROFILE_THEME_LIGHT_DEF.into() };
             #[rustfmt::skip]
-            let locale = if user_id % 2 == 0 { PROFILE_LOCALE_DEF.to_owned() } else { "en-US".to_owned() };
+            let locale = if user_id % 2 == 0 { PROFILE_LOCALE_DEF.into() } else { "en-US".into() };
             Profile::new(user_id, None, Some(descript), Some(theme), Some(locale), None)
         }
     }
