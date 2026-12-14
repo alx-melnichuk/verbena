@@ -123,7 +123,7 @@ impl StreamAndTags {
         StreamAndTags {
             id: id,
             user_id: user_id,
-            title: title.to_owned(),
+            title: title.into(),
             descript: String::default(),
             logo: None,
             starttime: starttime.clone(),
@@ -177,7 +177,7 @@ impl From<StreamAndTags> for StreamAndTagsDto {
         StreamAndTagsDto {
             id: stream_and_tags.id,
             user_id: stream_and_tags.user_id,
-            title: stream_and_tags.title.to_owned(),
+            title: stream_and_tags.title.into(),
             descript: stream_and_tags.descript.clone(),
             logo: stream_and_tags.logo.clone(),
             starttime: stream_and_tags.starttime.clone(),
@@ -259,7 +259,7 @@ impl Into<StreamAndTags> for CreateStreamAndTags {
         StreamAndTags {
             id: i32::default(),
             user_id: self.user_id,
-            title: self.title.to_owned(),
+            title: self.title.into(),
             descript: self.descript.unwrap_or_default().clone(),
             logo: self.logo.clone(),
             starttime: self.starttime.clone(),
@@ -752,7 +752,7 @@ impl StreamTag {
     pub fn new(id: i32, name: &str, count_links: i32) -> Self {
         Self {
             id,
-            name: name.to_owned(),
+            name: name.into(),
             count_links,
         }
     }
