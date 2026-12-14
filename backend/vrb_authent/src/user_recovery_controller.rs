@@ -86,7 +86,7 @@ pub fn configure(config: &mut web::ServiceConfig) {
             example = json!(ApiError::validations((RecoveryUserDto { email: "us_email".to_string() }).validate().err().unwrap()))),
         (status = 422, description = "Token encoding error.", body = ApiError,
             example = json!(ApiError::create(422, err::MSG_JSON_WEB_TOKEN_ENCODE, "InvalidKeyFormat"))),
-        (status = 507, description = "Database error.", body = ApiError, 
+        (status = 507, description = "Database error.", body = ApiError,
             example = json!(ApiError::create(507, err::MSG_DATABASE, "Error while querying the database."))),
         (status = 510, description = "Error sending email.", body = ApiError,
             example = json!(ApiError::create(510, err::MSG_ERROR_SENDING_EMAIL, "The mail server is overloaded."))),
@@ -230,8 +230,8 @@ pub async fn recovery(
 #[utoipa::path(
     responses(
         (status = 200, description = "Information about the user whose password was restored.", body = ConfirmRecoveryUserResponseDto,
-            example = json!(ConfirmRecoveryUserResponseDto { id: 120, nickname: "james_miller".to_owned()
-                , email: "james_miller@gmail.us".to_owned(), created_at: Utc::now()
+            example = json!(ConfirmRecoveryUserResponseDto { id: 120, nickname: "james_miller".into()
+                , email: "james_miller@gmail.us".into(), created_at: Utc::now()
                 , updated_at: (Utc::now() - Duration::hours(2) - Duration::minutes(30)) })
         ),
         (status = 401, description = "The token is invalid or expired.", body = ApiError,
@@ -247,9 +247,9 @@ pub async fn recovery(
         (status = 417, body = [ApiError],
             description = "Validation error. `curl -i -X PUT http://localhost:8080/api/recovery/1234 -d '{ \"password\": \"pas\" }'`",
             example = json!(ApiError::validations((RecoveryDataDto { password: "pas".to_string() }).validate().err().unwrap()) )),
-        (status = 500, description = "Error while calculating the password hash.", body = ApiError, 
+        (status = 500, description = "Error while calculating the password hash.", body = ApiError,
             example = json!(ApiError::create(500, err::MSG_ERROR_HASHING_PASSWORD, "Parameter is empty."))),
-        (status = 507, description = "Database error.", body = ApiError, 
+        (status = 507, description = "Database error.", body = ApiError,
             example = json!(ApiError::create(507, err::MSG_DATABASE, "Error while querying the database."))),
     ),
     params(("recovery_token", description = "Recovery token.")),
@@ -375,18 +375,18 @@ pub async fn confirm_recovery(
 /// Returns the number (of expired) records deleted (`RecoveryClearForExpiredResponseDto`) with status 200.
 ///
 /// The "admin" role is required.
-/// 
+///
 #[utoipa::path(
     responses(
         (status = 200, description = "The number of deleted outdated expired password recovery records.",
-            body = RecoveryClearForExpiredResponseDto, 
+            body = RecoveryClearForExpiredResponseDto,
             example = json!(RecoveryClearForExpiredResponseDto { count_inactive_recover: 2 })
         ),
         (status = 401, description = "An authorization token is required.", body = ApiError,
             example = json!(ApiError::new(401, err::MSG_MISSING_TOKEN))),
         (status = 403, description = "Access denied: insufficient user rights.", body = ApiError,
             example = json!(ApiError::new(403, err::MSG_ACCESS_DENIED))),
-        (status = 507, description = "Database error.", body = ApiError, 
+        (status = 507, description = "Database error.", body = ApiError,
             example = json!(ApiError::create(507, err::MSG_DATABASE, "Error while querying the database."))),
     ),
     security(("bearer_auth" = [])),
