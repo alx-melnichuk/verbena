@@ -68,7 +68,7 @@ pub fn configure(config: &mut web::ServiceConfig) {
 ///
 #[utoipa::path(
     responses(
-        (status = 200, description = "The result of checking whether nickname (email) is already in use.", 
+        (status = 200, description = "The result of checking whether nickname (email) is already in use.",
             body = UserUniquenessResponseDto,
             examples(
             ("already_use" = (summary = "already in use",  description = "If the nickname (email) is already in use.",
@@ -79,7 +79,7 @@ pub fn configure(config: &mut web::ServiceConfig) {
         (status = 406, description = "None of the parameters are specified.", body = ApiError,
             example = json!(ApiError::new(406, err::MSG_PARAMS_NOT_SPECIFIED)
                 .add_param(Cow::Borrowed("invalidParams"), &json!({ "nickname": "null", "email": "null" })))),
-        (status = 507, description = "Database error.", body = ApiError, 
+        (status = 507, description = "Database error.", body = ApiError,
             example = json!(ApiError::create(507, err::MSG_DATABASE, "Error while querying the database."))),
     ),
 )]
@@ -94,8 +94,8 @@ pub async fn users_uniqueness(
     // Get search parameters.
     let uniqueness_user_dto: UserUniquenessDto = query_params.clone().into_inner();
 
-    let nickname = uniqueness_user_dto.nickname.unwrap_or("".to_owned());
-    let email = uniqueness_user_dto.email.unwrap_or("".to_owned());
+    let nickname = uniqueness_user_dto.nickname.unwrap_or("".into());
+    let email = uniqueness_user_dto.email.unwrap_or("".into());
     // Check if the nickname and email parameters are specified.
     if nickname.len() == 0 && email.len() == 0 {
         let json = serde_json::json!({ "nickname": "null", "email": "null" });
@@ -115,7 +115,7 @@ pub async fn users_uniqueness(
         .await
         .map_err(|e| {
             error!("{}.{}; {}", 507, err::MSG_DATABASE, &e);
-            ApiError::create(507, err::MSG_DATABASE, &e) // 507  
+            ApiError::create(507, err::MSG_DATABASE, &e) // 507
         })?;
 
     // If such an entry exists in the "users" table, then exit.
@@ -129,7 +129,7 @@ pub async fn users_uniqueness(
             .await
             .map_err(|e| {
                 error!("{}.{}; {}", 507, err::MSG_DATABASE, &e);
-                ApiError::create(507, err::MSG_DATABASE, &e) // 507  
+                ApiError::create(507, err::MSG_DATABASE, &e) // 507
             })?;
         // If such an entry exists in the "user_registrs" table, then exit.
         if let Some(user_registr) = opt_user_registr {
@@ -151,9 +151,9 @@ fn get_login_user_profile() -> LoginUserProfileDto {
     let user = User::new(1100, "james_miller", "james_miller@email.us", "", UserRole::User);
     let mut result = LoginUserProfileDto::from(user.clone());
     result.avatar = None;
-    result.descript = Some("descript".to_owned());
-    result.theme = Some("light".to_owned());
-    result.locale = Some("default".to_owned());
+    result.descript = Some("descript".into());
+    result.theme = Some("light".into());
+    result.locale = Some("default".into());
     result.updated_at = user.updated_at;
     result
 }
@@ -177,14 +177,14 @@ fn get_login_user_profile() -> LoginUserProfileDto {
 #[utoipa::path(
     request_body(content = LoginDto,
         description = "Credentials to log in to your account `LoginDto`",
-        example = json!(LoginDto { nickname: "james_miller".to_owned(), password: "password".to_owned() })
+        example = json!(LoginDto { nickname: "james_miller".into(), password: "password".into() })
     ),
     responses(
         ( status = 200, description = "The current user's profile and the open session token.",
             body = LoginResponseDto,
             example = json!(LoginResponseDto {
                 user_profile_dto: get_login_user_profile(),
-                token_user_response_dto: UserTokenResponseDto { access_token: TOKEN2.to_owned(), refresh_token: TOKEN3.to_owned() },
+                token_user_response_dto: UserTokenResponseDto { access_token: TOKEN2.into(), refresh_token: TOKEN3.into() },
             })
         ),
         (status = 401, description = "The nickname or password is incorrect.", body = ApiError, examples(
@@ -203,7 +203,7 @@ fn get_login_user_profile() -> LoginUserProfileDto {
             example = json!(ApiError::create(409, err::MSG_INVALID_HASH, "Parameter is empty."))),
         ( status = 422, description = "Token encoding error.", body = ApiError,
             example = json!(ApiError::create(422, err::MSG_JSON_WEB_TOKEN_ENCODE, "InvalidKeyFormat"))),
-        (status = 507, description = "Database error.", body = ApiError, 
+        (status = 507, description = "Database error.", body = ApiError,
             example = json!(ApiError::create(507, err::MSG_DATABASE, "Error while querying the database."))),
     ),
 )]
@@ -301,7 +301,7 @@ pub async fn login(
     login_user_profile_dto.updated_at = profile.updated_at;
 
     let token_user_response_dto = UserTokenResponseDto {
-        access_token: access_token.to_owned(),
+        access_token: access_token.clone(),
         refresh_token,
     };
 
@@ -310,7 +310,7 @@ pub async fn login(
         token_user_response_dto,
     };
 
-    let cookie = Cookie::build(TOKEN_NAME, access_token.to_owned())
+    let cookie = Cookie::build(TOKEN_NAME, access_token)
         .path("/")
         .max_age(ActixWebDuration::new(config_jwt.jwt_access, 0))
         .http_only(true)
@@ -346,7 +346,7 @@ pub async fn login(
             example = json!(ApiError::new(403, err::MSG_ACCESS_DENIED))),
         (status = 406, description = "Error session not found.", body = ApiError,
             example = json!(ApiError::create(406, err::MSG_SESSION_NOT_FOUND, "user_id: 1"))),
-        (status = 507, description = "Database error.", body = ApiError, 
+        (status = 507, description = "Database error.", body = ApiError,
             example = json!(ApiError::create(507, err::MSG_DATABASE, "Error while querying the database."))),
     ),
     security(("bearer_auth" = []))
@@ -402,17 +402,17 @@ pub async fn logout(authenticated: Authenticated, user_db: web::Data<UserDbApp>)
 #[utoipa::path(
     request_body(content = UserTokenDto,
         description = "The value of the \"refreshToken\" field that was received during login. `TokenUserDto`",
-        example = json!(UserTokenDto { token: TOKEN1.to_owned() })
+        example = json!(UserTokenDto { token: TOKEN1.into() })
     ),
     responses(
         (status = 200, description = "The new session token.", body = UserTokenResponseDto,
-            example = json!(UserTokenResponseDto { access_token: TOKEN2.to_owned(), refresh_token: TOKEN3.to_owned() })
+            example = json!(UserTokenResponseDto { access_token: TOKEN2.into(), refresh_token: TOKEN3.into() })
         ),
         (status = 401, description = "Authorization required.", body = ApiError, examples(
             ("Token" = (summary = "Token is invalid or expired",
                 description = "The token is invalid or expired.",
                 value = json!(ApiError::create(401, err::MSG_INVALID_OR_EXPIRED_TOKEN, "InvalidToken")))),
-            ("Token_number" = (summary = "Token number is incorrect", 
+            ("Token_number" = (summary = "Token number is incorrect",
                 description = "The specified token number is incorrect.",
                 value = json!(ApiError::create(401, err::MSG_UNACCEPTABLE_TOKEN_NUM, "user_id: 1"))))
         )),
@@ -420,9 +420,9 @@ pub async fn logout(authenticated: Authenticated, user_db: web::Data<UserDbApp>)
             example = json!(ApiError::create(406, err::MSG_SESSION_NOT_FOUND, "user_id: 1"))),
         (status = 422, description = "Token encoding error.", body = ApiError,
             example = json!(ApiError::create(422, err::MSG_JSON_WEB_TOKEN_ENCODE, "InvalidKeyFormat"))),
-        (status = 506, description = "Blocking error.", body = ApiError, 
+        (status = 506, description = "Blocking error.", body = ApiError,
             example = json!(ApiError::create(506, err::MSG_BLOCKING, "Error while blocking process."))),
-        (status = 507, description = "Database error.", body = ApiError, 
+        (status = 507, description = "Database error.", body = ApiError,
             example = json!(ApiError::create(507, err::MSG_DATABASE, "Error while querying the database."))),
     ),
 )]
@@ -498,11 +498,11 @@ pub async fn update_token(
     }
 
     let token_user_response_dto = UserTokenResponseDto {
-        access_token: access_token.to_owned(),
+        access_token: access_token.clone(),
         refresh_token,
     };
 
-    let cookie = Cookie::build(TOKEN_NAME, access_token.to_owned())
+    let cookie = Cookie::build(TOKEN_NAME, access_token)
         .path("/")
         .max_age(ActixWebDuration::new(config_jwt.jwt_access, 0))
         .http_only(true)
