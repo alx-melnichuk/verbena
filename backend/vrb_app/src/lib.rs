@@ -17,7 +17,6 @@ use utoipa_redoc::{Redoc, Servable};
 use utoipa_swagger_ui::SwaggerUi;
 use vrb_authent;
 use vrb_chats;
-use vrb_common::env_var;
 use vrb_db::db;
 use vrb_profiles;
 use vrb_streams;
@@ -25,7 +24,7 @@ use vrb_streams;
 use vrb_tools::send_email::mailer::impls::MailerApp;
 #[cfg(feature = "mockdata")]
 use vrb_tools::send_email::mailer::tests::MailerApp;
-use vrb_tools::{config_app, send_email::config_smtp};
+use vrb_tools::{config_app, send_email::config_smtp, ssl_acceptor};
 
 pub(crate) mod static_controller;
 pub mod swagger_docs;
@@ -37,32 +36,21 @@ pub async fn server_run(pg_pool_opt: Option<PgPool>) -> std::io::Result<()> {
 
     dotenv::dotenv().expect("Failed to read .env file");
 
-    if env::var("RUST_LOG").is_err() {
-        env_var::env_set_var("RUST_LOG", "warn,actix_web=info,verbena=info");
-    }
-
-    env_logger::init();
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,actix_web=info,verbena=info")).init();
 
     let config_app = config_app::ConfigApp::init_by_env();
-
-    let app_protocol = config_app.app_protocol.clone();
-    let app_host = config_app.app_host.clone();
-    let app_port = config_app.app_port.clone();
-
-    let app_domain = config_app.app_domain.clone();
-    eprintln!("Starting server {}", &app_domain);
-
+    eprintln!("Starting server {}", &config_app.app_domain);
     eprintln!("Configuring database.");
 
     let db_pool = match pg_pool_opt {
         Some(pg_pool) => pg_pool,
         None => {
             let db_url = env::var("DATABASE_URL").expect("Env \"DATABASE_URL\" not found.");
-            let max_conn: u32 = env::var("DB_POOL_MAX_CONN").unwrap_or("0".to_owned()).trim().parse().unwrap();
-            let min_conn: u32 = env::var("DB_POOL_MIN_CONN").unwrap_or("0".to_owned()).trim().parse().unwrap();
-            let acquire_timeout: u64 = env::var("DB_POOL_ACQUIRE_TIMEOUT").unwrap_or("0".to_owned()).trim().parse().unwrap();
-            let idle_timeout: u64 = env::var("DB_POOL_IDLE_TIMEOUT").unwrap_or("0".to_owned()).trim().parse().unwrap();
-            let max_lifetime: u64 = env::var("DB_POOL_MAX_LIFETIME").unwrap_or("0".to_owned()).trim().parse().unwrap();
+            let max_conn: u32 = env::var("DB_POOL_MAX_CONN").unwrap_or("0".into()).trim().parse().unwrap();
+            let min_conn: u32 = env::var("DB_POOL_MIN_CONN").unwrap_or("0".into()).trim().parse().unwrap();
+            let acquire_timeout: u64 = env::var("DB_POOL_ACQUIRE_TIMEOUT").unwrap_or("0".into()).trim().parse().unwrap();
+            let idle_timeout: u64 = env::var("DB_POOL_IDLE_TIMEOUT").unwrap_or("0".into()).trim().parse().unwrap();
+            let max_lifetime: u64 = env::var("DB_POOL_MAX_LIFETIME").unwrap_or("0".into()).trim().parse().unwrap();
 
             db::init_db_pool(&db_url, max_conn, min_conn, acquire_timeout, idle_timeout, max_lifetime)
                 .await
@@ -114,14 +102,11 @@ pub async fn server_run(pg_pool_opt: Option<PgPool>) -> std::io::Result<()> {
         app
     });
 
-    if config_app::PROTOCOL_HTTP == app_protocol {
-        srv = srv.bind((app_host.as_str(), app_port))?;
+    if config_app::PROTOCOL_HTTP == config_app.app_protocol {
+        srv = srv.bind((config_app.app_host.as_str(), config_app.app_port))?;
     } else {
-        // #let builder = ssl_acceptor::create_ssl_acceptor_builder(&config_app.app_certificate, &config_app.app_private_key);
-        // #srv = srv.bind_openssl((app_host.as_str(), app_port), builder)?;
-
-        let tls_config = create_tls_config(&config_app.app_certificate, &config_app.app_private_key);
-        srv = srv.bind_rustls_0_23((app_host.as_str(), app_port), tls_config)?;
+        let builder = ssl_acceptor::create_ssl_acceptor_builder(&config_app.app_certificate, &config_app.app_private_key);
+        srv = srv.bind_openssl((config_app.app_host.as_str(), config_app.app_port), builder)?;
     }
 
     if workers > 0 {
