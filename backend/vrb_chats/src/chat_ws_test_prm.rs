@@ -19,7 +19,6 @@ mod tests {
 
     const URL_WS: &str = "/ws";
 
-
     // ** ews_prm_bool, ews_prm_int, ews_prm_str **
 
     #[actix_web::test]
@@ -131,10 +130,10 @@ mod tests {
         framed1.send(prm_text).await.unwrap(); // Send a message to a websocket.
         let item1 = framed1.next().await.unwrap().unwrap(); // Receive a message from a websocket.
         #[rustfmt::skip]
-        let value = to_string(&JoinEWS { 
+        let value = to_string(&JoinEWS {
             join: stream1_id, member: member4.clone(), count: 1, is_owner: Some(false), is_blocked: Some(true) }).unwrap();
         assert_eq!(item1, FrameText(Bytes::from(value)));
-        
+
         // Test: 1.5. ews_prm_bool: "There is a block on sending messages."
         let prm_text = MessageText("{ \"prmBool\": \"param1_5\", \"valBool\": false }".into());
         framed1.send(prm_text).await.unwrap(); // Send a message to a websocket.
@@ -178,7 +177,6 @@ mod tests {
         let (profile_vec, _session_vec) = UserDbTest::users(&[USER, USER]);
         let stream1_id = ChatMessageDbTest::stream_ids().get(0).unwrap().clone(); // live: true
 
-        
         let user1_id = profile_vec.get(0).unwrap().id;
         let member1 = profile_vec.get(0).unwrap().nickname.clone();
         let token1 = config_jwt::tests::get_token(user1_id);
@@ -189,7 +187,7 @@ mod tests {
         // Message for user1.
         let item1 = framed1.next().await.unwrap().unwrap(); // Receive a message from a websocket.
         #[rustfmt::skip]
-        let value = to_string(&JoinEWS { 
+        let value = to_string(&JoinEWS {
             join: stream1_id, member: member1.clone(), count: 1, is_owner: Some(true), is_blocked: Some(false) }).unwrap();
         assert_eq!(item1, FrameText(Bytes::from(value)));
 
@@ -206,7 +204,7 @@ mod tests {
         // Message for user2.
         let item2 = framed2.next().await.unwrap().unwrap(); // Receive a message from a websocket.
         #[rustfmt::skip]
-        let value = to_string(&JoinEWS { 
+        let value = to_string(&JoinEWS {
             join: stream1_id, member: member2.clone(), count: 2, is_owner: Some(false), is_blocked: Some(false) }).unwrap();
         assert_eq!(item2, FrameText(Bytes::from(value)));
         // Message about join user 2.
@@ -215,7 +213,7 @@ mod tests {
         let value = to_string(&JoinEWS {
             join: stream1_id, member: member2.clone(), count: 2, is_owner: None, is_blocked: None }).unwrap();
         assert_eq!(item1, FrameText(Bytes::from(value)));
-        
+
         // Open a websocket connection to the test server.
         let mut framed3 = srv.ws_at(URL_WS).await.unwrap();
 
@@ -238,15 +236,16 @@ mod tests {
         let item2 = framed2.next().await.unwrap().unwrap(); // Receive a message from a websocket.
         assert_eq!(item2, FrameText(Bytes::from(value)));
 
-        // -- Test: 1.1. "The chat owner sends the boolean parameter." -- 
+        // -- Test: 1.1. "The chat owner sends the boolean parameter." --
         let prm_bool = "param1_1";
         let val_bool = false;
         // User1 sends a message.
         #[rustfmt::skip]
         let prm_text = MessageText(format!("{{ \"prmBool\": \"{}\", \"valBool\": {} }}", prm_bool, val_bool).into());
         framed1.send(prm_text).await.unwrap(); // Send a message to a websocket.
-
-        let value = to_string(&PrmBoolEWS { prm_bool: prm_bool.into(), val_bool, is_owner: Some(true) }).unwrap();
+        #[rustfmt::skip]
+        let value = to_string(&PrmBoolEWS { prm_bool: prm_bool.into(), val_bool, is_owner: Some(true) })
+        .unwrap();
         // Message to user1.
         let item1 = framed1.next().await.unwrap().unwrap(); // Receive a message from a websocket.
         assert_eq!(item1, FrameText(Bytes::from(value.clone())));
@@ -265,7 +264,8 @@ mod tests {
         let prm_text = MessageText(format!("{{ \"prmBool\": \"{}\", \"valBool\": {} }}", prm_bool, val_bool).into());
         framed2.send(prm_text).await.unwrap(); // Send a message to a websocket.
 
-        let prm_bool = prm_bool.to_owned();
+        let prm_bool = prm_bool.into();
+        #[rustfmt::skip]
         let value = to_string(&PrmBoolEWS { prm_bool, val_bool, is_owner: None }).unwrap();
         // Message from user2 to user1.
         let item1 = framed1.next().await.unwrap().unwrap(); // Receive a message from a websocket.
@@ -277,14 +277,14 @@ mod tests {
         let item3 = framed3.next().await.unwrap().unwrap(); // Receive a message from a websocket.
         assert_eq!(item3, FrameText(Bytes::from(value)));
 
-        // -- Test: 2.1. "The chat owner sends the number parameter." -- 
+        // -- Test: 2.1. "The chat owner sends the number parameter." --
         let prm_int = "param2_1";
         let val_int = 11;
         // User1 sends a message.
         #[rustfmt::skip]
         let prm_text = MessageText(format!("{{ \"prmInt\": \"{}\", \"valInt\": {} }}", prm_int, val_int).into());
         framed1.send(prm_text).await.unwrap(); // Send a message to a websocket.
-
+        #[rustfmt::skip]
         let value = to_string(&PrmIntEWS { prm_int: prm_int.into(), val_int, is_owner: Some(true) }).unwrap();
         // Message to user1.
         let item1 = framed1.next().await.unwrap().unwrap(); // Receive a message from a websocket.
@@ -295,7 +295,7 @@ mod tests {
         // Message from user1 to user3.
         let item3 = framed3.next().await.unwrap().unwrap(); // Receive a message from a websocket.
         assert_eq!(item3, FrameText(Bytes::from(value)));
-        
+
         // -- Test: 2.2. "It is not the chat owner who sends the number parameter." --
         let prm_int = "param2_2";
         let val_int = 22;
@@ -304,7 +304,8 @@ mod tests {
         let prm_text = MessageText(format!("{{ \"prmInt\": \"{}\", \"valInt\": {} }}", prm_int, val_int).into());
         framed2.send(prm_text).await.unwrap(); // Send a message to a websocket.
 
-        let prm_int = prm_int.to_owned();
+        let prm_int = prm_int.into();
+        #[rustfmt::skip]
         let value = to_string(&PrmIntEWS { prm_int, val_int, is_owner: None }).unwrap();
         // Message from user2 to user1.
         let item1 = framed1.next().await.unwrap().unwrap(); // Receive a message from a websocket.
@@ -316,7 +317,7 @@ mod tests {
         let item3 = framed3.next().await.unwrap().unwrap(); // Receive a message from a websocket.
         assert_eq!(item3, FrameText(Bytes::from(value)));
 
-        // -- Test: 3.1. "The chat owner sends the string parameter." -- 
+        // -- Test: 3.1. "The chat owner sends the string parameter." --
         let prm_str = "param3_1";
         let val_str = "text3_1";
         // User1 sends a message.
@@ -324,8 +325,9 @@ mod tests {
         let prm_text = MessageText(format!("{{ \"prmStr\": \"{}\", \"valStr\": \"{}\" }}", prm_str, val_str).into());
         framed1.send(prm_text).await.unwrap(); // Send a message to a websocket.
 
-        let prm_str = prm_str.to_owned();
-        let val_str = val_str.to_owned();
+        let prm_str = prm_str.into();
+        let val_str = val_str.into();
+        #[rustfmt::skip]
         let value = to_string(&PrmStrEWS { prm_str, val_str, is_owner: Some(true) }).unwrap();
         // Message to user1.
         let item1 = framed1.next().await.unwrap().unwrap(); // Receive a message from a websocket.
@@ -336,7 +338,7 @@ mod tests {
         // Message from user1 to user3.
         let item3 = framed3.next().await.unwrap().unwrap(); // Receive a message from a websocket.
         assert_eq!(item3, FrameText(Bytes::from(value)));
-        
+
         // -- Test: 3.2. "It is not the chat owner who sends the string parameter." --
         let prm_str = "param3_2";
         let val_str = "text3_2";
@@ -345,8 +347,9 @@ mod tests {
         let prm_text = MessageText(format!("{{ \"prmStr\": \"{}\", \"valStr\": \"{}\" }}", prm_str, val_str).into());
         framed2.send(prm_text).await.unwrap(); // Send a message to a websocket.
 
-        let prm_str = prm_str.to_owned();
-        let val_str = val_str.to_owned();
+        let prm_str = prm_str.into();
+        let val_str = val_str.into();
+        #[rustfmt::skip]
         let value = to_string(&PrmStrEWS { prm_str, val_str, is_owner: None }).unwrap();
         // Message from user2 to user1.
         let item1 = framed1.next().await.unwrap().unwrap(); // Receive a message from a websocket.
@@ -357,7 +360,5 @@ mod tests {
         // Message from user2 to user3.
         let item3 = framed3.next().await.unwrap().unwrap(); // Receive a message from a websocket.
         assert_eq!(item3, FrameText(Bytes::from(value)));
-
     }
-
 }

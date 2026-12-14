@@ -5,31 +5,31 @@ use crate::chat_event_ws::ErrEWS;
 
 #[rustfmt::skip]
 pub fn get_err400(message: &str) -> ErrEWS {
-    ErrEWS { status: StatusCode::BAD_REQUEST.as_u16(), message: message.to_owned() } // 400
+    ErrEWS { status: StatusCode::BAD_REQUEST.as_u16(), message: message.into() } // 400
 }
 #[rustfmt::skip]
 pub fn get_err401(message: &str) -> ErrEWS {
-    ErrEWS { status: StatusCode::UNAUTHORIZED.as_u16(), message: message.to_owned() } // 401
+    ErrEWS { status: StatusCode::UNAUTHORIZED.as_u16(), message: message.into() } // 401
 }
 #[rustfmt::skip]
 pub fn get_err403(message: &str) -> ErrEWS {
-    ErrEWS { status: StatusCode::FORBIDDEN.as_u16(), message: message.to_owned() } // 403
+    ErrEWS { status: StatusCode::FORBIDDEN.as_u16(), message: message.into() } // 403
 }
 #[rustfmt::skip]
 pub fn get_err404(message: &str) -> ErrEWS {
-    ErrEWS { status: StatusCode::NOT_FOUND.as_u16(), message: message.to_owned() } // 404
+    ErrEWS { status: StatusCode::NOT_FOUND.as_u16(), message: message.into() } // 404
 }
 #[rustfmt::skip]
 pub fn get_err406(message: &str) -> ErrEWS {
-    ErrEWS { status: StatusCode::NOT_ACCEPTABLE.as_u16(), message: message.to_owned() } // 406
+    ErrEWS { status: StatusCode::NOT_ACCEPTABLE.as_u16(), message: message.into() } // 406
 }
 #[rustfmt::skip]
 pub fn get_err409(message: &str) -> ErrEWS {
-    ErrEWS { status: StatusCode::CONFLICT.as_u16(), message: message.to_owned() } // 409
+    ErrEWS { status: StatusCode::CONFLICT.as_u16(), message: message.into() } // 409
 }
 #[rustfmt::skip]
 pub fn get_err500(message: &str) -> ErrEWS {
-    ErrEWS { status: StatusCode::INTERNAL_SERVER_ERROR.as_u16(), message: message.to_owned() } // 500
+    ErrEWS { status: StatusCode::INTERNAL_SERVER_ERROR.as_u16(), message: message.into() } // 500
 }
 
 // Check if this field is required
