@@ -27,6 +27,7 @@ backend/imgs/
 backend/tmp/
 
 .vscode
+.zed
 
 #Directories for the project build result
 target
@@ -69,4 +70,3 @@ frontend/typings
 # System files
 frontend/.DS_Store
 frontend/Thumbs.db
-
