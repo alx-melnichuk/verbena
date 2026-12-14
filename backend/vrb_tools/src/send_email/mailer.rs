@@ -53,14 +53,14 @@ pub mod impls {
         }
         // Create an instance of Credentials.
         pub fn get_credentials(&self) -> smtp::authentication::Credentials {
-            smtp::authentication::Credentials::new(self.config_smtp.smtp_user.to_owned(), self.config_smtp.smtp_pass.to_owned())
+            smtp::authentication::Credentials::new(self.config_smtp.smtp_user.clone(), self.config_smtp.smtp_pass.clone())
         }
         // Create an instance of SmtpTransport.
         fn new_smtp_transport(&self) -> Result<SmtpTransport, lettre::transport::smtp::Error> {
-            let smtp_host = self.config_smtp.smtp_host.to_string();
+            let smtp_host = self.config_smtp.smtp_host.clone();
             let smtp_port = self.config_smtp.smtp_port;
 
-            let transport = SmtpTransport::relay(&smtp_host.to_owned())?
+            let transport = SmtpTransport::relay(&smtp_host.clone())?
                 .port(smtp_port)
                 .credentials(self.get_credentials())
                 .build();
@@ -70,20 +70,20 @@ pub mod impls {
         // Create a message to send.
         fn new_message(&self, to_whom: &str, subject: &str, body: &str) -> Result<Message, String> {
             if to_whom.len() == 0 {
-                return Err("Recipient not specified.".to_string());
+                return Err("Recipient not specified.".into());
             }
             if body.len() == 0 {
-                return Err("The contents of the letter are not specified.".to_string());
+                return Err("The contents of the letter are not specified.".into());
             }
-            let smtp_from = self.config_smtp.smtp_sender.to_string();
+            let smtp_from = self.config_smtp.smtp_sender.clone();
 
             let message = Message::builder()
                 .from(smtp_from.parse().unwrap())
                 // .reply_to("Yuin <yuin@domain.tld>".parse()?)
                 .to(to_whom.parse().unwrap())
-                .subject(subject.to_string())
+                .subject(subject)
                 .header(ContentType::TEXT_HTML)
-                .body(body.to_owned())
+                .body(body.to_string())
                 .map_err(|e| e.to_string())?;
 
             Ok(message)
