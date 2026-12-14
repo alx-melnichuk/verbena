@@ -23,7 +23,7 @@ pub fn get_jwt_from_header(header_token: &str) -> Result<String, String> {
     if !auth_header.starts_with(BEARER) {
         return Err("Invalid authentication header".to_string());
     }
-    Ok(auth_header.trim_start_matches(BEARER).to_owned())
+    Ok(auth_header.trim_start_matches(BEARER).into())
 }
 
 /** Get the token value from the header of the http-request. */
