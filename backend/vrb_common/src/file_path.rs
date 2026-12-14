@@ -2,13 +2,13 @@ use std::path::{MAIN_SEPARATOR_STR, Path, PathBuf};
 
 /// Get the full path of a directory without the final separator.
 pub fn path_directory(path_dir: impl AsRef<Path>) -> String {
-    let path_buf: PathBuf = path_dir.as_ref().to_owned().iter().collect();
+    let path_buf: PathBuf = path_dir.as_ref().iter().collect();
     path_buf.display().to_string()
 }
 
 /// Get the full path of a directory with the final separator.
 pub fn path_complete(path_dir: impl AsRef<Path>) -> String {
-    let mut path_buf = path_dir.as_ref().to_owned();
+    let mut path_buf: PathBuf = path_dir.as_ref().into();
     if !path_buf.ends_with(MAIN_SEPARATOR_STR) {
         path_buf.extend([""]);
     }
