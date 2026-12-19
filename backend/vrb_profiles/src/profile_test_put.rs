@@ -17,12 +17,12 @@ pub mod tests {
         user_models::{self, UserMock},
         user_registr_db::tests::UserRegistrDbTest,
     };
-    use vrb_common::{api_error::ApiError, consts, err, profile, validators};
+    use vrb_common::{api_error::ApiError, err, profile, validators};
     use vrb_db::enm_user_role::UserRole;
     use vrb_tools::{cdis::coding, hash_tools, png_files};
 
     use crate::{
-        config_prfl,
+        config_prfl::{self, ALIAS_AVATAR_FILES_DIR},
         profile_controller::{
             config_put_profile, put_profile_new_password,
             tests::{self as ProfileCtrlTest, check_app_err},
@@ -565,11 +565,11 @@ pub mod tests {
         let body = body::to_bytes(resp.into_body()).await.unwrap();
         let profile_dto_res: UserProfileDto = from_slice(&body).expect(MSG_FAILED_DESER);
         let profile_dto_res_img = profile_dto_res.avatar.unwrap_or("".to_string());
-        let img_name_full_path = profile_dto_res_img.replacen(consts::ALIAS_AVATAR_FILES_DIR, &prfl_avatar_files_dir, 1);
+        let img_name_full_path = profile_dto_res_img.replacen(ALIAS_AVATAR_FILES_DIR, &prfl_avatar_files_dir, 1);
         let is_exists_img_new = path::Path::new(&img_name_full_path).exists();
         let _ = fs::remove_file(&img_name_full_path);
         assert!(profile_dto_res_img.len() > 0);
-        assert!(profile_dto_res_img.starts_with(consts::ALIAS_AVATAR_FILES_DIR));
+        assert!(profile_dto_res_img.starts_with(ALIAS_AVATAR_FILES_DIR));
         assert!(is_exists_img_new);
 
         let path_img = path::PathBuf::from(profile_dto_res_img);
@@ -625,14 +625,14 @@ pub mod tests {
         let body = body::to_bytes(resp.into_body()).await.unwrap();
         let profile_dto_res: UserProfileDto = from_slice(&body).expect(MSG_FAILED_DESER);
         let profile_dto_res_img = profile_dto_res.avatar.unwrap_or("".to_string());
-        let img_name_full_path = profile_dto_res_img.replacen(consts::ALIAS_AVATAR_FILES_DIR, &prfl_avatar_files_dir, 1);
+        let img_name_full_path = profile_dto_res_img.replacen(ALIAS_AVATAR_FILES_DIR, &prfl_avatar_files_dir, 1);
         let path = path::Path::new(&img_name_full_path);
         let receiver_ext = path.extension().map(|s| s.to_str().unwrap().to_string()).unwrap();
         let is_exists_img_new = path.exists();
         let _ = fs::remove_file(&img_name_full_path);
         assert_eq!(file_ext, receiver_ext);
         assert!(profile_dto_res_img.len() > 0);
-        assert!(profile_dto_res_img.starts_with(consts::ALIAS_AVATAR_FILES_DIR));
+        assert!(profile_dto_res_img.starts_with(ALIAS_AVATAR_FILES_DIR));
         assert!(is_exists_img_new);
 
         let path_img = path::PathBuf::from(profile_dto_res_img);
@@ -656,7 +656,7 @@ pub mod tests {
         let path_name0_file = format!("{}/{}", &prfl_avatar_files_dir, name0_file);
         let buf_png: &[u8] = png_files::get_buf_png(1);
         png_files::save_buf_png(&path_name0_file, buf_png).unwrap();
-        let path_name0_alias = format!("{}/{}", consts::ALIAS_AVATAR_FILES_DIR, name0_file);
+        let path_name0_alias = format!("{}/{}", ALIAS_AVATAR_FILES_DIR, name0_file);
         #[rustfmt::skip]
         let (body, headers) = create_form_data_payload_and_headers_from_fields([
             TestFormField::new("avatarfile", buf_png).filename("file_old1_new1").content_type(mime::IMAGE_PNG),
@@ -693,11 +693,11 @@ pub mod tests {
         let body = body::to_bytes(resp.into_body()).await.unwrap();
         let profile_dto_res: UserProfileDto = from_slice(&body).expect(MSG_FAILED_DESER);
         let profile_dto_res_img = profile_dto_res.avatar.unwrap_or("".to_string());
-        let img_name_full_path = profile_dto_res_img.replacen(consts::ALIAS_AVATAR_FILES_DIR, &prfl_avatar_files_dir, 1);
+        let img_name_full_path = profile_dto_res_img.replacen(ALIAS_AVATAR_FILES_DIR, &prfl_avatar_files_dir, 1);
         let is_exists_img_new = path::Path::new(&img_name_full_path).exists();
         let _ = fs::remove_file(&img_name_full_path);
         assert!(profile_dto_res_img.len() > 0);
-        assert!(profile_dto_res_img.starts_with(consts::ALIAS_AVATAR_FILES_DIR));
+        assert!(profile_dto_res_img.starts_with(ALIAS_AVATAR_FILES_DIR));
         assert!(is_exists_img_new);
 
         let path_img = path::PathBuf::from(profile_dto_res_img);
@@ -721,7 +721,7 @@ pub mod tests {
         let name0_file = "test_put_profile_d_with_old1_new0.png";
         let path_name0_file = format!("{}/{}", &prfl_avatar_files_dir, name0_file);
         png_files::save_buf_png(&path_name0_file, png_files::get_buf_png(1)).unwrap();
-        let path_name0_alias = format!("{}/{}", consts::ALIAS_AVATAR_FILES_DIR, name0_file);
+        let path_name0_alias = format!("{}/{}", ALIAS_AVATAR_FILES_DIR, name0_file);
 
         let data_u = UserDbTest::users(&[USER]);
         let mut profiles = ProfileDbTest::profiles(&data_u.0);
@@ -760,7 +760,7 @@ pub mod tests {
         let profile_dto_res: UserProfileDto = from_slice(&body).expect(MSG_FAILED_DESER);
         let profile_dto_res_img = profile_dto_res.avatar.unwrap_or("".to_string());
         assert!(profile_dto_res_img.len() > 0);
-        assert!(profile_dto_res_img.starts_with(consts::ALIAS_AVATAR_FILES_DIR));
+        assert!(profile_dto_res_img.starts_with(ALIAS_AVATAR_FILES_DIR));
         assert_eq!(&path_name0_alias, &profile_dto_res_img);
     }
     #[actix_web::test]
@@ -771,7 +771,7 @@ pub mod tests {
         let name0_file = "test_put_profile_e_with_old_1_new_size0.png";
         let path_name0_file = format!("{}/{}", &prfl_avatar_files_dir, name0_file);
         png_files::save_buf_png(&path_name0_file, png_files::get_buf_png(1)).unwrap();
-        let path_name0_alias = format!("{}/{}", consts::ALIAS_AVATAR_FILES_DIR, name0_file);
+        let path_name0_alias = format!("{}/{}", ALIAS_AVATAR_FILES_DIR, name0_file);
         let name1_file = "test_put_profile_e_with_old_1_new_size0_new.png";
 
         let buf_png: &[u8] = &[];

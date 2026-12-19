@@ -13,23 +13,16 @@ pub mod tests {
         config_jwt,
         user_db::tests::{ADMIN, USER, USER1_ID, UserDbTest},
     };
-    use vrb_common::{consts, env_var};
     use vrb_tools::png_files;
 
     use crate::{
-        config_prfl,
+        config_prfl::{self, ALIAS_AVATAR_FILES_DIR},
         profile_controller::{delete_profile, delete_profile_current, tests as ProfileCtrlTest},
         profile_db::tests::ProfileDbTest,
         profile_models::UserProfileDto,
     };
 
     const MSG_FAILED_DESER: &str = "Failed to deserialize response from JSON.";
-
-    #[rustfmt::skip]
-    fn stream_logo_path(files_dir: &str, user_id: i32) -> Option<String> {
-        let idx = user_id - USER1_ID;
-        if -1 < idx && idx < 4 { Some(format!("{}/file_logo_{}.png", files_dir, idx)) } else { None }
-    }
 
     // ** delete_profile **
 
@@ -116,7 +109,7 @@ pub mod tests {
         let name0_file = "test_delete_profile_with_img.png";
         let path_name0_file = format!("{}/{}", &prfl_avatar_files_dir, name0_file);
         png_files::save_buf_png(&path_name0_file, png_files::get_buf_png(1)).unwrap();
-        let path_name0_alias = format!("{}/{}", consts::ALIAS_AVATAR_FILES_DIR, name0_file);
+        let path_name0_alias = format!("{}/{}", ALIAS_AVATAR_FILES_DIR, name0_file);
 
         let token1 = config_jwt::tests::get_token(USER1_ID);
         let data_u = UserDbTest::users(&[ADMIN]);
@@ -159,7 +152,7 @@ pub mod tests {
         let name0_file = "test_delete_profile_with_img_not_alias.png";
         let path_name0_file = format!("{}/{}", &prfl_avatar_files_dir, name0_file);
         png_files::save_buf_png(&path_name0_file, png_files::get_buf_png(1)).unwrap();
-        let path_name0_alias = format!("/1{}/{}", consts::ALIAS_AVATAR_FILES_DIR, name0_file);
+        let path_name0_alias = format!("/1{}/{}", ALIAS_AVATAR_FILES_DIR, name0_file);
 
         let token1 = config_jwt::tests::get_token(USER1_ID);
         let data_u = UserDbTest::users(&[ADMIN]);
@@ -204,12 +197,11 @@ pub mod tests {
         let profile_dto = UserProfileDto::from(profile1.clone());
 
         let config_prfl = config_prfl::get_test_config();
-        let files_dir = config_prfl.prfl_avatar_files_dir.clone();
-        env_var::env_set_var(consts::STRM_LOGO_FILES_DIR, &files_dir);
-        let path_logo0_file = stream_logo_path(&files_dir, profile1_id).unwrap();
-
+        let logo0_file = "test_delete_profile_with_stream_img.png";
+        let path_logo0_file = format!("{}/{}", &config_prfl.prfl_avatar_files_dir, logo0_file);
         // Create a logo file for this user's stream.
         png_files::save_buf_png(&path_logo0_file, png_files::get_buf_png(1)).unwrap();
+
         #[rustfmt::skip]
         let app = test::init_service(
             App::new().service(delete_profile)
@@ -227,9 +219,8 @@ pub mod tests {
         let _ = fs::remove_file(&path_logo0_file);
 
         assert_eq!(resp.status(), StatusCode::OK); // 200
-
-        // After deleting a user, the stream logo file should be deleted.
-        assert!(!is_exists_img_old);
+        // By default, the stream logo-file remains. It should be removed separately.
+        assert!(is_exists_img_old);
         #[rustfmt::skip]
         assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
         let body = body::to_bytes(resp.into_body()).await.unwrap();
@@ -278,7 +269,7 @@ pub mod tests {
         let name0_file = "test_delete_profile_current_with_img.png";
         let path_name0_file = format!("{}/{}", &prfl_avatar_files_dir, name0_file);
         png_files::save_buf_png(&path_name0_file, png_files::get_buf_png(1)).unwrap();
-        let path_name0_alias = format!("{}/{}", consts::ALIAS_AVATAR_FILES_DIR, name0_file);
+        let path_name0_alias = format!("{}/{}", ALIAS_AVATAR_FILES_DIR, name0_file);
 
         let token1 = config_jwt::tests::get_token(USER1_ID);
         let data_u = UserDbTest::users(&[ADMIN]);
@@ -320,7 +311,7 @@ pub mod tests {
         let name0_file = "test_delete_profile_current_with_img_not_alias.png";
         let path_name0_file = format!("{}/{}", &prfl_avatar_files_dir, name0_file);
         png_files::save_buf_png(&path_name0_file, png_files::get_buf_png(1)).unwrap();
-        let path_name0_alias = format!("/1{}/{}", consts::ALIAS_AVATAR_FILES_DIR, name0_file);
+        let path_name0_alias = format!("/1{}/{}", ALIAS_AVATAR_FILES_DIR, name0_file);
 
         let token1 = config_jwt::tests::get_token(USER1_ID);
         let data_u = UserDbTest::users(&[ADMIN]);
@@ -360,12 +351,11 @@ pub mod tests {
         let data_u = UserDbTest::users(&[ADMIN]);
         let mut profiles = ProfileDbTest::profiles(&data_u.0);
         let profile1 = profiles.get_mut(0).unwrap();
-        let profile1_id = profile1.user_id;
         let profile_dto = UserProfileDto::from(profile1.clone());
         let config_prfl = config_prfl::get_test_config();
-        let files_dir = config_prfl.prfl_avatar_files_dir.clone();
-        env_var::env_set_var(consts::STRM_LOGO_FILES_DIR, &files_dir);
-        let path_logo0_file = stream_logo_path(&files_dir, profile1_id).unwrap();
+        let logo0_file = "test_delete_profile_current_with_stream_img.png";
+        let path_logo0_file = format!("{}/{}", &config_prfl.prfl_avatar_files_dir, logo0_file);
+
         // Create a logo file for this user's stream.
         png_files::save_buf_png(&path_logo0_file, png_files::get_buf_png(1)).unwrap();
         #[rustfmt::skip]
@@ -385,9 +375,8 @@ pub mod tests {
         let _ = fs::remove_file(&path_logo0_file);
 
         assert_eq!(resp.status(), StatusCode::OK); // 200
-
-        // After deleting a user, the stream logo file should be deleted.
-        assert!(!is_exists_img_old);
+        // By default, the stream logo-file remains. It should be removed separately.
+        assert!(is_exists_img_old);
         #[rustfmt::skip]
         assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), HeaderValue::from_static("application/json"));
         let body = body::to_bytes(resp.into_body()).await.unwrap();
