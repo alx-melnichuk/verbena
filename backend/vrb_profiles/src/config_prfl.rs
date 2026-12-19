@@ -3,6 +3,8 @@ use std::{env, io, path::PathBuf};
 use mime::{self, IMAGE, IMAGE_BMP, IMAGE_GIF, IMAGE_JPEG, IMAGE_PNG};
 use vrb_common::consts;
 
+pub const ALIAS_AVATAR_FILES_DIR: &str = "/avatar";
+pub const AVATAR_FILES_DIR: &str = "./imgs/avatar";
 pub const AVATAR_MAX_SIZE: &str = "0";
 pub const AVATAR_VALID_TYPES: &str = "image/jpeg,image/gif,image/png,image/bmp";
 pub const AVATAR_MAX_WIDTH: &str = "0";
