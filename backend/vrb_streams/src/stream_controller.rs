@@ -1,4 +1,9 @@
-use std::{borrow::Cow, fs, ops::Deref, path};
+use std::{
+    borrow::Cow,
+    fs,
+    ops::Deref,
+    path::{Path, PathBuf},
+};
 
 use actix_multipart::{
     MultipartError,
@@ -16,7 +21,6 @@ use serde_json::{self, json};
 use utoipa;
 use vrb_authent::authentication::{Authenticated, RequireAuth};
 use vrb_common::{
-    alias_path::alias_path_stream,
     api_error::ApiError,
     err,
     validators::{self, ValidationChecks, Validator, msg_validation},
@@ -30,7 +34,7 @@ use crate::stream_db::impls::StreamDbApp;
 use crate::stream_db::tests::StreamDbApp;
 
 use crate::{
-    config_strm::{self, ConfigStrm},
+    config_strm::{self, ALIAS_LOGO_FILES_DIR, ConfigStrm},
     stream_db::StreamDb,
     stream_models::{
         CreateStreamAndTags, CreateStreamAndTagsDto, FilterStream, ModifyStreamAndTags, ModifyStreamAndTagsDto, PageStreamAndTagsDto,
@@ -143,6 +147,34 @@ fn multipart_handler_strm_logo(err: MultipartError, req: &HttpRequest) -> actix_
 
 pub fn get_file_name(user_id: i32, date_time: DateTime<Utc>) -> String {
     format!("{}_{}", user_id, coding::encode(date_time, 1))
+}
+
+fn prefix_replace(file: impl AsRef<Path>, alias: impl AsRef<Path>, direct: impl AsRef<Path>) -> String {
+    let file = file.as_ref();
+    let result = if file.starts_with(&alias) {
+        direct.as_ref().join(file.strip_prefix(&alias).unwrap())
+    } else {
+        file.to_path_buf()
+    };
+    result.display().to_string()
+}
+fn remove_file_list<P: AsRef<Path>>(file_items: &[P]) -> usize {
+    let mut result = 0;
+    for file_item in file_items {
+        let path_file_item = file_item.as_ref();
+        let has_parent = path_file_item.parent().is_some_and(|p| !p.as_os_str().is_empty());
+        let has_file_name = path_file_item.file_name().is_some_and(|name| !name.is_empty());
+
+        if !(has_parent && has_file_name) {
+            continue;
+        }
+        if let Err(err) = fs::remove_file(path_file_item) {
+            error!("remove_file_list({}): error: {:?}", path_file_item.display(), err);
+        } else {
+            result += 1;
+        }
+    }
+    result
 }
 
 // ** Section: Stream Get **
@@ -514,15 +546,13 @@ pub async fn get_stream_and_tags(
 )]
 // GET /api/streams_config
 #[get("/api/streams_config", wrap = "RequireAuth::allowed_roles(RequireAuth::all_roles())")]
+#[rustfmt::skip]
 pub async fn get_stream_config(config_strm: web::Data<ConfigStrm>) -> actix_web::Result<HttpResponse, ApiError> {
     let cfg_strm = config_strm;
-    #[rustfmt::skip]
     let max_size = if cfg_strm.strm_logo_max_size > 0 { Some(cfg_strm.strm_logo_max_size) } else { None };
     let valid_types = cfg_strm.strm_logo_valid_types.clone();
     let ext = cfg_strm.strm_logo_ext.clone();
-    #[rustfmt::skip]
     let max_width = if cfg_strm.strm_logo_max_width > 0 { Some(cfg_strm.strm_logo_max_width) } else { None };
-    #[rustfmt::skip]
     let max_height = if cfg_strm.strm_logo_max_height > 0 { Some(cfg_strm.strm_logo_max_height) } else { None };
     // Get configuration data.
     let stream_config_dto = StreamConfigDto::new(max_size, valid_types, ext, max_width, max_height);
@@ -768,7 +798,7 @@ pub async fn get_stream_popural_tags(
 // Convert the file to another mime type.
 #[rustfmt::skip]
 pub fn convert_logo_file(path_logo_file: &str, config_strm: config_strm::ConfigStrm, name: &str) -> Result<Option<String>, String> {
-    let path: path::PathBuf = path::PathBuf::from(&path_logo_file);
+    let path: PathBuf = PathBuf::from(&path_logo_file);
     let file_source_ext = path.extension().map(|s| s.to_str().unwrap().to_string()).unwrap();
     let strm_logo_ext = config_strm.strm_logo_ext.clone().unwrap_or(file_source_ext);
     // If you need to save in the specified format (img_ext.is_some()) or convert
@@ -974,7 +1004,7 @@ pub async fn post_stream_and_tags(
         #[rustfmt::skip]
         let name = format!("{}.{}", get_file_name(curr_user_id, Utc::now()), file_mime_type.replace(&format!("{}/", IMAGE), ""));
         // Add 'file path' + 'file name'.'file extension'.
-        let path: path::PathBuf = [&config_strm.strm_logo_files_dir, &name].iter().collect();
+        let path: PathBuf = [&config_strm.strm_logo_files_dir, &name].iter().collect();
         let full_path_file = path.to_str().unwrap().to_string();
         // Copy the uploaded file to the directory specified in the configuration.
         // Note: if a file exists at the target path, fs::copy() will atomically replace it.
@@ -1002,27 +1032,24 @@ pub async fn post_stream_and_tags(
     let mut create_stream_and_tags: CreateStreamAndTags = create_stream_and_tags_dto.into();
     create_stream_and_tags.user_id = curr_user_id;
 
-    let alias_path_strm = alias_path_stream::AliasStrm::new(&config_strm.strm_logo_files_dir);
-    let alias_strm = alias_path_strm.as_ref();
-
     if path_new_logo_file.len() > 0 {
         // Replace file path prefix with alias.
-        let alias_logo_file = alias_strm.path_to_alias(&path_new_logo_file);
+        let alias_logo_file = prefix_replace(&path_new_logo_file, &config_strm.strm_logo_files_dir, ALIAS_LOGO_FILES_DIR);
         create_stream_and_tags.logo = Some(alias_logo_file);
     }
 
     // Add a new entity (stream).
-    let res_data = stream_db.create_stream_and_tags(create_stream_and_tags).await.map_err(|e| {
+    let res_stream_and_tags = stream_db.create_stream_and_tags(create_stream_and_tags).await.map_err(|e| {
         error!("{}.{}; {}", 507, err::MSG_DATABASE, &e);
         ApiError::create(507, err::MSG_DATABASE, &e)
     });
 
-    if res_data.is_err() && path_new_logo_file.len() > 0 {
+    if res_stream_and_tags.is_err() && path_new_logo_file.len() > 0 {
         if let Err(err) = fs::remove_file(&path_new_logo_file) {
-            error!("{} remove_file({}): error: {:?}", "post_stream_and_tags()", &path_new_logo_file, err);
+            error!("post_stream_and_tags() remove_file({}): error: {:?}", &path_new_logo_file, err);
         }
     }
-    let opt_stream_and_tags = res_data?;
+    let opt_stream_and_tags = res_stream_and_tags?;
     if let Some(stream_and_tags) = opt_stream_and_tags {
         let stream_and_tags_dto = StreamAndTagsDto::from(stream_and_tags);
         Ok(HttpResponse::Created().json(stream_and_tags_dto)) // 201
@@ -1201,14 +1228,14 @@ pub async fn put_stream_and_tags(
         }
     }
 
-    let mut logo: Option<String> = None;
+    let mut new_logo_file: Option<String> = None;
     let config_strm = config_strm.get_ref().clone();
     let mut path_new_logo_file = "".to_string();
 
     while let Some(temp_file) = logo_file {
         // Delete the old version of the logo file.
         if temp_file.size == 0 {
-            logo = Some("".to_string()); // Set the "logo" field to ``.
+            new_logo_file = Some("".to_string()); // Set the "logo" field to ``.
             break;
         }
 
@@ -1227,7 +1254,7 @@ pub async fn put_stream_and_tags(
         #[rustfmt::skip]
         let name = format!("{}.{}", get_file_name(user.id, Utc::now()), file_mime_type.replace(&format!("{}/", IMAGE), ""));
         // Add 'file path' + 'file name'.'file extension'.
-        let path: path::PathBuf = [&config_strm.strm_logo_files_dir, &name].iter().collect();
+        let path: PathBuf = [&config_strm.strm_logo_files_dir, &name].iter().collect();
         let full_path_file = path.to_str().unwrap().to_string();
         // Copy the uploaded file to the directory specified in the configuration.
         // Note: if a file exists at the target path, fs::copy() will atomically replace it.
@@ -1251,16 +1278,13 @@ pub async fn put_stream_and_tags(
         break;
     }
 
-    let alias_path_strm = alias_path_stream::AliasStrm::new(&config_strm.strm_logo_files_dir);
-    let alias_strm = alias_path_strm.as_ref();
-
     if path_new_logo_file.len() > 0 {
         // Replace file path prefix with alias.
-        let alias_logo_file = alias_strm.path_to_alias(&path_new_logo_file);
-        logo = Some(alias_logo_file);
+        let alias_logo_file = prefix_replace(&path_new_logo_file, &config_strm.strm_logo_files_dir, ALIAS_LOGO_FILES_DIR);
+        new_logo_file = Some(alias_logo_file);
     }
     let mut modify_stream_and_tags: ModifyStreamAndTags = modify_stream_and_tags_dto.into();
-    modify_stream_and_tags.logo = logo.clone();
+    modify_stream_and_tags.logo = new_logo_file.clone();
 
     // Modify an entity (stream).
     #[rustfmt::skip]
@@ -1270,30 +1294,30 @@ pub async fn put_stream_and_tags(
             ApiError::create(507, err::MSG_DATABASE, &e)
         });
 
-    let opt_stream_and_tags = res_stream_and_tags.map_err(|err| {
-        if path_new_logo_file.len() > 0 {
-            if let Err(err) = fs::remove_file(&path_new_logo_file) {
-                error!("put_stream_and_tags() remove_file({}): error: {:?}", &path_new_logo_file, err);
-            }
+    if res_stream_and_tags.is_err() && path_new_logo_file.len() > 0 {
+        if let Err(err) = fs::remove_file(&path_new_logo_file) {
+            error!("put_stream_and_tags() remove_file({}): error: {:?}", &path_new_logo_file, err);
         }
-        err
-    })?;
+    }
+    let opt_stream_and_tags = res_stream_and_tags?;
 
-    if let Some(stream_and_tags) = opt_stream_and_tags {
-        let path_old_logo_file: String = stream_and_tags.old_logo.clone().unwrap_or_default();
-
+    let result = if let Some(stream_and_tags) = opt_stream_and_tags {
+        // Get the path to the previous "logo" file.
+        let alias_old_logo_file: String = stream_and_tags.old_logo.clone().unwrap_or_default();
         // If the name of the new logo file is defined, then delete the old logo file.
         // If the file path starts with alice, then the file corresponds to the entity type.
         // And only then can the file be deleted.
-        if logo.is_some() && alias_strm.starts_with_alias(&path_old_logo_file) {
+        if new_logo_file.is_some() && alias_old_logo_file.len() > 0 && alias_old_logo_file.starts_with(ALIAS_LOGO_FILES_DIR) {
             // Return file path prefix instead of alias.
-            let full_path_file_img = alias_strm.alias_to_path(&path_old_logo_file);
-            if let Err(err) = fs::remove_file(&full_path_file_img) {
-                error!("put_stream_and_tags() remove_file({}): error: {:?}", &full_path_file_img, err);
-            }
+            let path_old_logo_file = prefix_replace(&alias_old_logo_file, ALIAS_LOGO_FILES_DIR, &config_strm.strm_logo_files_dir);
+            let _ = remove_file_list(&[path_old_logo_file]);
         }
+        Some(StreamAndTagsDto::from(stream_and_tags))
+    } else {
+        None
+    };
 
-        let stream_and_tags_dto: StreamAndTagsDto = stream_and_tags.into();
+    if let Some(stream_and_tags_dto) = result {
         Ok(HttpResponse::Ok().json(stream_and_tags_dto)) // 200
     } else {
         Ok(HttpResponse::NoContent().finish()) // 204
@@ -1461,13 +1485,13 @@ pub async fn put_toggle_state(
             ApiError::create(507, err::MSG_DATABASE, &e)
         })?;
 
-    if opt_stream_and_tags.is_none() {
+    if let Some(stream_and_tags) = opt_stream_and_tags {
+        let stream_and_tags_dto = StreamAndTagsDto::from(stream_and_tags);
+        Ok(HttpResponse::Ok().json(stream_and_tags_dto)) // 200
+    } else {
         // If a stream with the specified ID is not found for the current user, then return status 204.
-        return Ok(HttpResponse::NoContent().finish()); // 204
+        Ok(HttpResponse::NoContent().finish()) // 204
     }
-    let stream_and_tags = opt_stream_and_tags.unwrap();
-    let stream_and_tags_dto = StreamAndTagsDto::from(stream_and_tags);
-    Ok(HttpResponse::Ok().json(stream_and_tags_dto)) // 200
 }
 
 // ** Section: Stream Delete **
@@ -1516,24 +1540,23 @@ pub async fn delete_stream_and_tags(
         ApiError::create(507, err::MSG_DATABASE, &e) // 507
     })?;
 
-    if let Some(stream_and_tags) = opt_stream_and_tags {
+    let result = if let Some(stream_and_tags) = opt_stream_and_tags {
         // Get the path to the "logo" file.
-        let path_file_img: String = stream_and_tags.logo.clone().unwrap_or_default();
-
+        let alias_logo_file: String = stream_and_tags.logo.clone().unwrap_or_default();
         let config_strm = config_strm.get_ref().clone();
-        let alias_path_strm = alias_path_stream::AliasStrm::new(&config_strm.strm_logo_files_dir);
-        let alias_strm = alias_path_strm.as_ref();
-
         // If the file path starts with alice, then the file corresponds to the entity type.
         // And only then can the file be deleted.
-        if alias_strm.starts_with_alias(&path_file_img) {
+        if alias_logo_file.len() > 0 && alias_logo_file.starts_with(ALIAS_LOGO_FILES_DIR) {
             // Return file path prefix instead of alias.
-            let full_path_file_img = alias_strm.alias_to_path(&path_file_img);
-            if let Err(err) = fs::remove_file(&full_path_file_img) {
-                error!("delete_stream_and_tags() remove_file({}): error: {:?}", &full_path_file_img, err);
-            }
+            let path_logo_file = prefix_replace(&alias_logo_file, ALIAS_LOGO_FILES_DIR, &config_strm.strm_logo_files_dir);
+            let _ = remove_file_list(&[path_logo_file]);
         }
-        let stream_and_tags_dto = StreamAndTagsDto::from(stream_and_tags);
+        Some(StreamAndTagsDto::from(stream_and_tags))
+    } else {
+        None
+    };
+
+    if let Some(stream_and_tags_dto) = result {
         Ok(HttpResponse::Ok().json(stream_and_tags_dto)) // 200
     } else {
         Ok(HttpResponse::NoContent().finish()) // 204
