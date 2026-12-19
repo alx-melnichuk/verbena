@@ -15,11 +15,11 @@ mod tests {
         config_jwt,
         user_db::tests::{USER, USER1, USER1_ID, UserDbTest},
     };
-    use vrb_common::{api_error::ApiError, consts, err};
+    use vrb_common::{api_error::ApiError, err};
     use vrb_tools::{cdis::coding, png_files};
 
     use crate::{
-        config_strm,
+        config_strm::{self, ALIAS_LOGO_FILES_DIR},
         stream_controller::{config_post_stream_and_tags, delete_stream_and_tags, tests as StreamCtrlTest},
         stream_db::tests::StreamDbTest,
         stream_models::{self, StreamAndTagsDto, StreamMock},
@@ -661,12 +661,12 @@ mod tests {
         let strm_logo_files_dir = config_strm.strm_logo_files_dir;
 
         let stream_dto_res_logo = stream_dto_res.logo.unwrap_or("".to_string());
-        let logo_name_full_path = stream_dto_res_logo.replacen(consts::ALIAS_LOGO_FILES_DIR, &strm_logo_files_dir, 1);
+        let logo_name_full_path = stream_dto_res_logo.replacen(ALIAS_LOGO_FILES_DIR, &strm_logo_files_dir, 1);
         let is_exists_logo_new = path::Path::new(&logo_name_full_path).exists();
         let _ = fs::remove_file(&logo_name_full_path);
 
         assert!(stream_dto_res_logo.len() > 0);
-        assert!(stream_dto_res_logo.starts_with(consts::ALIAS_LOGO_FILES_DIR));
+        assert!(stream_dto_res_logo.starts_with(ALIAS_LOGO_FILES_DIR));
         assert!(is_exists_logo_new);
 
         let path_logo = path::PathBuf::from(stream_dto_res_logo);
@@ -806,7 +806,7 @@ mod tests {
         assert_eq!(stream_dto_res.tags, tags);
 
         let stream_dto_res_logo = stream_dto_res.logo.unwrap_or("".to_string());
-        let logo_name_full_path = stream_dto_res_logo.replacen(consts::ALIAS_LOGO_FILES_DIR, &strm_logo_files_dir, 1);
+        let logo_name_full_path = stream_dto_res_logo.replacen(ALIAS_LOGO_FILES_DIR, &strm_logo_files_dir, 1);
 
         let path = path::Path::new(&logo_name_full_path);
         let receiver_ext = path.extension().map(|s| s.to_str().unwrap().to_string()).unwrap();
@@ -814,7 +814,7 @@ mod tests {
         let _ = fs::remove_file(&logo_name_full_path);
         assert_eq!(file_ext, receiver_ext);
         assert!(stream_dto_res_logo.len() > 0);
-        assert!(stream_dto_res_logo.starts_with(consts::ALIAS_LOGO_FILES_DIR));
+        assert!(stream_dto_res_logo.starts_with(ALIAS_LOGO_FILES_DIR));
         assert!(is_exists_logo_new);
 
         let path_logo = path::PathBuf::from(stream_dto_res_logo);
@@ -919,7 +919,7 @@ mod tests {
         let name0_file = "test_delete_stream_and_tags_with_img.png";
         let path_name0_file = format!("{}/{}", &config_strm.strm_logo_files_dir, name0_file);
         png_files::save_buf_png(&path_name0_file, png_files::get_buf_png(1)).unwrap();
-        let path_name0_alias = format!("{}/{}", consts::ALIAS_LOGO_FILES_DIR, name0_file);
+        let path_name0_alias = format!("{}/{}", ALIAS_LOGO_FILES_DIR, name0_file);
 
         let token1 = config_jwt::tests::get_token(USER1_ID);
         let data_u = UserDbTest::users(&[USER]);
@@ -963,7 +963,7 @@ mod tests {
         let name0_file = "test_delete_stream_and_tags_with_img_not_alias.png";
         let path_name0_file = format!("{}/{}", &config_strm.strm_logo_files_dir, name0_file);
         png_files::save_buf_png(&path_name0_file, png_files::get_buf_png(1)).unwrap();
-        let path_name0_logo = format!("/not_alias{}/{}", consts::ALIAS_LOGO_FILES_DIR, name0_file);
+        let path_name0_logo = format!("/not_alias{}/{}", ALIAS_LOGO_FILES_DIR, name0_file);
 
         let token1 = config_jwt::tests::get_token(USER1_ID);
         let data_u = UserDbTest::users(&[USER]);

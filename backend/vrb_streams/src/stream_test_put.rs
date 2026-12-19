@@ -17,12 +17,12 @@ mod tests {
         config_jwt,
         user_db::tests::{ADMIN, USER, USER1, USER1_ID, USER2, UserDbTest},
     };
-    use vrb_common::{api_error::ApiError, consts, err, validators};
+    use vrb_common::{api_error::ApiError, err, validators};
     use vrb_db::enm_stream_state::StreamState;
     use vrb_tools::{cdis::coding, png_files};
 
     use crate::{
-        config_strm,
+        config_strm::{self, ALIAS_LOGO_FILES_DIR},
         stream_controller::{
             MSG_EXIST_IS_ACTIVE_STREAM, MSG_INVALID_STREAM_STATE, config_put_stream_and_tags, put_toggle_state, tests as StreamCtrlTest,
         },
@@ -702,11 +702,11 @@ mod tests {
         let body = body::to_bytes(resp.into_body()).await.unwrap();
         let stream_dto_res: StreamAndTagsDto = from_slice(&body).expect(MSG_FAILED_DESER);
         let stream_dto_res_img = stream_dto_res.logo.unwrap_or("".to_string());
-        let img_name_full_path = stream_dto_res_img.replacen(consts::ALIAS_LOGO_FILES_DIR, &strm_logo_files_dir, 1);
+        let img_name_full_path = stream_dto_res_img.replacen(ALIAS_LOGO_FILES_DIR, &strm_logo_files_dir, 1);
         let is_exists_img_new = path::Path::new(&img_name_full_path).exists();
         let _ = fs::remove_file(&img_name_full_path);
         assert!(stream_dto_res_img.len() > 0);
-        assert!(stream_dto_res_img.starts_with(consts::ALIAS_LOGO_FILES_DIR));
+        assert!(stream_dto_res_img.starts_with(ALIAS_LOGO_FILES_DIR));
         assert!(is_exists_img_new);
 
         let path_img = path::PathBuf::from(stream_dto_res_img);
@@ -762,14 +762,14 @@ mod tests {
         let body = body::to_bytes(resp.into_body()).await.unwrap();
         let stream_dto_res: StreamAndTagsDto = from_slice(&body).expect(MSG_FAILED_DESER);
         let stream_dto_res_img = stream_dto_res.logo.unwrap_or("".to_string());
-        let img_name_full_path = stream_dto_res_img.replacen(consts::ALIAS_LOGO_FILES_DIR, &strm_logo_files_dir, 1);
+        let img_name_full_path = stream_dto_res_img.replacen(ALIAS_LOGO_FILES_DIR, &strm_logo_files_dir, 1);
         let path = path::Path::new(&img_name_full_path);
         let receiver_ext = path.extension().map(|s| s.to_str().unwrap().to_string()).unwrap();
         let is_exists_img_new = path.exists();
         let _ = fs::remove_file(&img_name_full_path);
         assert_eq!(file_ext, receiver_ext);
         assert!(stream_dto_res_img.len() > 0);
-        assert!(stream_dto_res_img.starts_with(consts::ALIAS_LOGO_FILES_DIR));
+        assert!(stream_dto_res_img.starts_with(ALIAS_LOGO_FILES_DIR));
         assert!(is_exists_img_new);
 
         let path_img = path::PathBuf::from(stream_dto_res_img);
@@ -793,7 +793,7 @@ mod tests {
         let path_name0_file = format!("{}/{}", &strm_logo_files_dir, name0_file);
         let buf_png: &[u8] = png_files::get_buf_png(1);
         png_files::save_buf_png(&path_name0_file, buf_png).unwrap();
-        let path_name0_alias = format!("{}/{}", consts::ALIAS_LOGO_FILES_DIR, name0_file);
+        let path_name0_alias = format!("{}/{}", ALIAS_LOGO_FILES_DIR, name0_file);
         #[rustfmt::skip]
         let (body, headers) = create_form_data_payload_and_headers_from_fields([
             TestFormField::new("logofile", buf_png).filename("file_old1_new1").content_type(mime::IMAGE_PNG),
@@ -831,11 +831,11 @@ mod tests {
         let body = body::to_bytes(resp.into_body()).await.unwrap();
         let stream_dto_res: StreamAndTagsDto = from_slice(&body).expect(MSG_FAILED_DESER);
         let stream_dto_res_img = stream_dto_res.logo.unwrap_or("".to_string());
-        let img_name_full_path = stream_dto_res_img.replacen(consts::ALIAS_LOGO_FILES_DIR, &strm_logo_files_dir, 1);
+        let img_name_full_path = stream_dto_res_img.replacen(ALIAS_LOGO_FILES_DIR, &strm_logo_files_dir, 1);
         let is_exists_img_new = path::Path::new(&img_name_full_path).exists();
         let _ = fs::remove_file(&img_name_full_path);
         assert!(stream_dto_res_img.len() > 0);
-        assert!(stream_dto_res_img.starts_with(consts::ALIAS_LOGO_FILES_DIR));
+        assert!(stream_dto_res_img.starts_with(ALIAS_LOGO_FILES_DIR));
         assert!(is_exists_img_new);
 
         let path_img = path::PathBuf::from(stream_dto_res_img);
@@ -859,7 +859,7 @@ mod tests {
         let name0_file = "test_put_stream_d_with_old1_new0.png";
         let path_name0_file = format!("{}/{}", &strm_logo_files_dir, name0_file);
         png_files::save_buf_png(&path_name0_file, png_files::get_buf_png(1)).unwrap();
-        let path_name0_alias = format!("{}/{}", consts::ALIAS_LOGO_FILES_DIR, name0_file);
+        let path_name0_alias = format!("{}/{}", ALIAS_LOGO_FILES_DIR, name0_file);
 
         let title = StreamMock::title_enough();
         #[rustfmt::skip]
@@ -898,7 +898,7 @@ mod tests {
         let stream_dto_res: StreamAndTagsDto = from_slice(&body).expect(MSG_FAILED_DESER);
         let stream_dto_res_img = stream_dto_res.logo.unwrap_or("".to_string());
         assert!(stream_dto_res_img.len() > 0);
-        assert!(stream_dto_res_img.starts_with(consts::ALIAS_LOGO_FILES_DIR));
+        assert!(stream_dto_res_img.starts_with(ALIAS_LOGO_FILES_DIR));
         assert_eq!(&path_name0_alias, &stream_dto_res_img);
     }
     #[actix_web::test]
@@ -909,7 +909,7 @@ mod tests {
         let name0_file = "test_put_stream_e_with_old1_new1_size0.png";
         let path_name0_file = format!("{}/{}", &strm_logo_files_dir, name0_file);
         png_files::save_buf_png(&path_name0_file, png_files::get_buf_png(1)).unwrap();
-        let path_name0_alias = format!("{}/{}", consts::ALIAS_LOGO_FILES_DIR, name0_file);
+        let path_name0_alias = format!("{}/{}", ALIAS_LOGO_FILES_DIR, name0_file);
 
         let buf_png: &[u8] = &[];
         #[rustfmt::skip]
