@@ -1,4 +1,10 @@
-use std::{borrow::Cow, env, fs, ops::Deref, path, time::Instant as tm};
+use std::{
+    borrow::Cow,
+    fs,
+    ops::Deref,
+    path::{Path, PathBuf},
+    time::Instant as tm,
+};
 
 use actix_multipart::{
     MultipartError,
@@ -26,9 +32,9 @@ use vrb_authent::{user_db::impls::UserDbApp, user_registr_db::impls::UserRegistr
 #[cfg(all(test, feature = "mockdata"))]
 use vrb_authent::{user_db::tests::UserDbApp, user_registr_db::tests::UserRegistrDbApp};
 use vrb_common::{
-    alias_path::{alias_path_profile, alias_path_stream},
     api_error::ApiError,
-    consts, err,
+    consts::ALIAS_LOGO_FILES_DIR,
+    err,
     profile::{PROFILE_LOCALE_DEF, PROFILE_THEME_DARK, PROFILE_THEME_LIGHT_DEF},
     validators::{self, ValidationChecks, Validator, msg_validation},
 };
@@ -40,7 +46,7 @@ use crate::profile_db::impls::ProfileDbApp;
 #[cfg(all(test, feature = "mockdata"))]
 use crate::profile_db::tests::ProfileDbApp;
 use crate::{
-    config_prfl::{self, ConfigPrfl},
+    config_prfl::{self, ALIAS_AVATAR_FILES_DIR, ConfigPrfl},
     profile_db::ProfileDb,
     profile_models::{
         ModifyUserProfile, ModifyUserProfileDto, NewPasswordUserProfileDto, ProfileConfigDto, UserProfile, UserProfileDto,
@@ -108,31 +114,28 @@ fn multipart_handler_prfl_avatar(err: MultipartError, req: &HttpRequest) -> acti
 fn get_file_name(user_id: i32, date_time: DateTime<Utc>) -> String {
     format!("{}_{}", user_id, coding::encode(date_time, 1))
 }
-fn get_logo_files_dir() -> String {
-    // Directory for storing logo files.
-    let logo_files_dir = env::var(consts::STRM_LOGO_FILES_DIR).unwrap_or(consts::LOGO_FILES_DIR.to_string());
-    let path_dir: path::PathBuf = path::PathBuf::from(logo_files_dir).iter().collect();
-    path_dir.to_str().unwrap().to_string()
-}
-/** Delete all specified logo files in the given list. */
-fn remove_stream_logo_files1(path_file_img_list: &[String], strm_logo_files_dir: &str) -> usize {
-    let mut result = 0;
-    let alias_path_strm = alias_path_stream::AliasStrm::new(strm_logo_files_dir);
-    let alias_strm = alias_path_strm.as_ref();
 
-    // Remove files from the resulting list of stream logo files.
-    for path_file_img in path_file_img_list {
-        // If the file path starts with alice, then the file corresponds to the entity type.
-        // And only then can the file be deleted.
-        if !alias_strm.starts_with_alias(path_file_img) {
+fn prefix_replace(file: impl AsRef<Path>, alias: impl AsRef<Path>, direct: impl AsRef<Path>) -> String {
+    let file = file.as_ref();
+    let result = if file.starts_with(&alias) {
+        direct.as_ref().join(file.strip_prefix(&alias).unwrap())
+    } else {
+        file.to_path_buf()
+    };
+    result.display().to_string()
+}
+fn remove_file_list<P: AsRef<Path>>(file_items: &[P]) -> usize {
+    let mut result = 0;
+    for file_item in file_items {
+        let path_file_item = file_item.as_ref();
+        let has_parent = path_file_item.parent().is_some_and(|p| !p.as_os_str().is_empty());
+        let has_file_name = path_file_item.file_name().is_some_and(|name| !name.is_empty());
+
+        if !(has_parent && has_file_name) {
             continue;
         }
-        // If the image file name starts with the specified alias, then delete the file.
-        // Return file path prefix instead of alias.
-        let full_path_logo = alias_strm.alias_to_path(&path_file_img);
-        let res_remove = std::fs::remove_file(&full_path_logo);
-        if let Err(err) = res_remove {
-            error!("{} remove_file({}): error: {:?}", "remove_stream_logo_files1()", &full_path_logo, err);
+        if let Err(err) = fs::remove_file(path_file_item) {
+            error!("remove_file_list({}): error: {:?}", path_file_item.display(), err);
         } else {
             result += 1;
         }
@@ -142,7 +145,7 @@ fn remove_stream_logo_files1(path_file_img_list: &[String], strm_logo_files_dir:
 // Convert the file to another mime type.
 #[rustfmt::skip]
 fn convert_avatar_file(file_img_path: &str, config_prfl: config_prfl::ConfigPrfl, name: &str) -> Result<Option<String>, String> {
-    let path: path::PathBuf = path::PathBuf::from(&file_img_path);
+    let path: PathBuf = PathBuf::from(&file_img_path);
     let file_source_ext = path.extension().map(|s| s.to_str().unwrap().to_string()).unwrap();
     let img_file_ext = config_prfl.prfl_avatar_ext.clone().unwrap_or(file_source_ext);
     // If you need to save in the specified format or convert
@@ -723,7 +726,7 @@ pub async fn put_profile(
         #[rustfmt::skip]
         let name = format!("{}.{}", get_file_name(curr_user_id, Utc::now()), file_mime_type.replace(&format!("{}/", IMAGE), ""));
         // Add 'file path' + 'file name'.'file extension'.
-        let path: path::PathBuf = [&config_prfl.prfl_avatar_files_dir, &name].iter().collect();
+        let path: PathBuf = [&config_prfl.prfl_avatar_files_dir, &name].iter().collect();
         let full_path_file = path.to_str().unwrap().to_string();
         // Copy the uploaded file to the directory specified in the configuration.
         // Note: if a file exists at the target path, fs::copy() will atomically replace it.
@@ -747,19 +750,16 @@ pub async fn put_profile(
         break;
     }
 
-    let alias_path_prfl = alias_path_profile::AliasPrfl::new(&config_prfl.prfl_avatar_files_dir);
-    let alias_prfl = alias_path_prfl.as_ref();
-
     if path_new_avatar_file.len() > 0 {
         // Replace file path prefix with alias.
-        let alias_avatar_file = alias_prfl.path_to_alias(&path_new_avatar_file);
+        let alias_avatar_file = prefix_replace(&path_new_avatar_file, &config_prfl.prfl_avatar_files_dir, ALIAS_AVATAR_FILES_DIR);
         avatar = Some(Some(alias_avatar_file));
     }
 
     let mut modify_user_profile: ModifyUserProfile = modify_user_profile_dto.into();
     modify_user_profile.avatar = avatar;
 
-    let mut path_old_avatar_file: String = "".into();
+    let mut alias_old_avatar_file: String = "".into();
 
     if modify_user_profile.avatar.is_some() {
         // Get the current value of the 'avatar' field.
@@ -769,7 +769,7 @@ pub async fn put_profile(
         })?;
 
         if let Some(curr_profile) = opt_curr_profile {
-            path_old_avatar_file = curr_profile.avatar.unwrap_or("".to_string());
+            alias_old_avatar_file = curr_profile.avatar.unwrap_or("".to_string());
         }
     }
 
@@ -779,31 +779,17 @@ pub async fn put_profile(
         ApiError::create(507, err::MSG_DATABASE, &e) // 507
     });
 
-    let opt_user_profile = res_user_profile.map_err(|err| {
-        if path_new_avatar_file.len() > 0 {
-            if let Err(err) = fs::remove_file(&path_new_avatar_file) {
-                error!("put_profile() remove_file({}): error: {:?}", &path_new_avatar_file, err);
-            }
+    if res_user_profile.is_err() && path_new_avatar_file.len() > 0 {
+        if let Err(e) = fs::remove_file(&path_new_avatar_file) {
+            error!("put_profile() remove_file({}): error: {:?}", &path_new_avatar_file, e);
         }
-        err
-    })?;
+    }
+    let opt_user_profile = res_user_profile?;
 
-    if opt_user_profile.is_some() {
-        // If the file path starts with alice, then the file corresponds to the entity type.
-        // And only then can the file be deleted.
-        if alias_prfl.starts_with_alias(&path_old_avatar_file) {
-            // Return file path prefix instead of alias.
-            let full_path_file_img = alias_prfl.alias_to_path(&path_old_avatar_file);
-            if let Err(err) = fs::remove_file(&full_path_file_img) {
-                error!("put_profile() remove_file({}): error: {:?}", &full_path_file_img, err);
-            }
-        }
-    } else {
-        if path_new_avatar_file.len() > 0 {
-            if let Err(err) = fs::remove_file(&path_new_avatar_file) {
-                error!("put_profile() remove_file({}): error: {:?}", &path_new_avatar_file, err);
-            }
-        }
+    if opt_user_profile.is_some() && alias_old_avatar_file.len() > 0 {
+        // Delete the old avatar file.
+        let path_old_avatar_file = prefix_replace(&alias_old_avatar_file, ALIAS_AVATAR_FILES_DIR, &config_prfl.prfl_avatar_files_dir);
+        let _ = remove_file_list(&[path_old_avatar_file]);
     }
 
     if let Some(timer) = timer {
@@ -971,6 +957,11 @@ pub async fn put_profile_new_password(
 
 // ** Section: delete_profile **
 
+#[derive(Debug, Clone)]
+pub struct ProfileDelete {
+    pub action: fn(&[String]) -> usize,
+}
+
 /// delete_profile
 ///
 /// Delete a user profile for the specified ID.
@@ -1018,6 +1009,7 @@ pub async fn delete_profile(
     user_db: web::Data<UserDbApp>,
     profile_db: web::Data<ProfileDbApp>,
     user_id: web::Path<u32>,
+    request: actix_web::HttpRequest,
 ) -> actix_web::Result<HttpResponse, ApiError> {
     let timer = if log_enabled!(Info) { Some(tm::now()) } else { None };
 
@@ -1038,9 +1030,9 @@ pub async fn delete_profile(
     })?;
 
     // Get the path to the "avatar" file.
-    let mut path_avatar_file = "".to_string();
+    let mut alias_avatar_file = "".to_string();
     if let Some(profile) = opt_profile.clone() {
-        path_avatar_file = profile.avatar.clone().unwrap_or("".to_string());
+        alias_avatar_file = profile.avatar.clone().unwrap_or("".to_string());
     }
 
     // Delete an entity (profile).
@@ -1049,32 +1041,39 @@ pub async fn delete_profile(
         ApiError::create(507, err::MSG_DATABASE, &e) // 507
     })?;
 
-    let mut opt_user_profile_dto: Option<UserProfileDto> = None;
-
-    if let Some(user) = opt_user {
+    let opt_user_profile_dto = if let Some(user) = opt_user {
         let user_profile = UserProfile::from(user);
         let mut user_profile_dto = UserProfileDto::from(user_profile);
         if let Some(profile) = opt_profile {
             user_profile_dto.update_profile(profile);
         }
-        opt_user_profile_dto = Some(user_profile_dto);
 
         let config_prfl = config_prfl.get_ref().clone();
-        let alias_path_prfl = alias_path_profile::AliasPrfl::new(&config_prfl.prfl_avatar_files_dir);
-        let alias_prfl = alias_path_prfl.as_ref();
+        // Delete the specified avatar file.
+        let path_avatar_file = prefix_replace(&alias_avatar_file, ALIAS_AVATAR_FILES_DIR, &config_prfl.prfl_avatar_files_dir);
+        let _ = remove_file_list(&[path_avatar_file]);
 
-        // If the file path starts with alice, then the file corresponds to the entity type.
-        // And only then can the file be deleted.
-        if alias_prfl.starts_with_alias(&path_avatar_file) {
-            // Return file path prefix instead of alias.
-            let full_path_avatar_file = alias_prfl.alias_to_path(&path_avatar_file);
-            if let Err(err) = fs::remove_file(&full_path_avatar_file) {
-                error!("delete_profile() remove_file({}): error: {:?}", &full_path_avatar_file, err);
-            }
+        // Get "ProfileDelete" to perform actions when deleting a profile.
+        let profile_delete_opt = request.app_data::<web::Data<ProfileDelete>>().map(|d| d.as_ref());
+        if let Some(profile_delete) = profile_delete_opt
+            && path_stream_log_files.len() > 0
+        {
+            // Delete all specified logo files in the given list.
+            /* let path_stream_log_files2: Vec<String> = path_stream_log_files
+                .into_iter()
+                .map(|v| prefix_replace(&v, ALIAS_LOGO_FILES_DIR, &config_prfl.strm_logo_files_dir))
+                .collect();
+            */
+            // Calling the "action" method of the "profile_delete" structure to perform additional actions.
+            let _ = ((*profile_delete).action)(&path_stream_log_files);
+            // #let _ = remove_file_list(&path_stream_log_files2);
         }
-        // Delete all specified logo files in the given list.
-        let _ = remove_stream_logo_files1(&path_stream_log_files, &get_logo_files_dir());
-    }
+        Some(user_profile_dto)
+    } else {
+        None
+    };
+
+    // ProfileDeleteEvent
 
     if let Some(timer) = timer {
         info!("delete_profile() time: {}", format!("{:.2?}", timer.elapsed()));
@@ -1174,20 +1173,16 @@ pub async fn delete_profile_current(
         opt_user_profile_dto = Some(user_profile_dto);
 
         let config_prfl = config_prfl.get_ref().clone();
-        let alias_path_prfl = alias_path_profile::AliasPrfl::new(&config_prfl.prfl_avatar_files_dir);
-        let alias_prfl = alias_path_prfl.as_ref();
+        // Delete the specified avatar file.
+        let path_avatar_file2 = prefix_replace(&path_avatar_file, ALIAS_AVATAR_FILES_DIR, &config_prfl.prfl_avatar_files_dir);
+        let _ = remove_file_list(&[path_avatar_file2]);
 
-        // If the file path starts with alice, then the file corresponds to the entity type.
-        // And only then can the file be deleted.
-        if alias_prfl.starts_with_alias(&path_avatar_file) {
-            // Return file path prefix instead of alias.
-            let full_path_avatar_file = alias_prfl.alias_to_path(&path_avatar_file);
-            if let Err(err) = fs::remove_file(&full_path_avatar_file) {
-                error!("delete_profile_current() remove_file({}): error: {:?}", &full_path_avatar_file, err);
-            }
-        }
         // Delete all specified logo files in the given list.
-        let _ = remove_stream_logo_files1(&path_stream_log_files, &get_logo_files_dir());
+        let path_stream_log_files2: Vec<String> = path_stream_log_files
+            .into_iter()
+            .map(|v| prefix_replace(&v, ALIAS_LOGO_FILES_DIR, &config_prfl.strm_logo_files_dir))
+            .collect();
+        let _ = remove_file_list(&path_stream_log_files2);
     }
 
     if let Some(timer) = timer {
