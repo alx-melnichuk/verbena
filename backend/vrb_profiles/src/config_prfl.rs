@@ -9,9 +9,6 @@ pub const PRFL_AVATAR_EXT: &str = "PRFL_AVATAR_EXT";
 pub const PRFL_AVATAR_MAX_WIDTH: &str = "PRFL_AVATAR_MAX_WIDTH";
 pub const PRFL_AVATAR_MAX_HEIGHT: &str = "PRFL_AVATAR_MAX_HEIGHT";
 
-pub const LOGO_FILES_DIR: &str = "./imgs/logo";
-pub const STRM_LOGO_FILES_DIR: &str = "STRM_LOGO_FILES_DIR";
-
 pub const ALIAS_AVATAR_FILES_DIR: &str = "/avatar";
 pub const AVATAR_FILES_DIR: &str = "./imgs/avatar";
 pub const AVATAR_MAX_SIZE: &str = "0";
@@ -36,8 +33,6 @@ pub struct ConfigPrfl {
     pub prfl_avatar_max_width: u32,
     // Maximum height of avatar image after saving.
     pub prfl_avatar_max_height: u32,
-    // Directory for storing logo files.
-    pub strm_logo_files_dir: String,
 }
 
 impl ConfigPrfl {
@@ -66,10 +61,6 @@ impl ConfigPrfl {
         #[rustfmt::skip]
         let avatar_max_height: u32 = env::var(PRFL_AVATAR_MAX_HEIGHT).unwrap_or(max_height).trim().parse().unwrap();
 
-        let logo_files_dir = env::var(STRM_LOGO_FILES_DIR).unwrap_or(LOGO_FILES_DIR.to_string());
-        let path_dir: PathBuf = PathBuf::from(logo_files_dir).iter().collect();
-        let strm_logo_files_dir = path_dir.to_str().unwrap().to_string();
-
         ConfigPrfl {
             prfl_avatar_files_dir,
             prfl_avatar_max_size: avatar_max_size,
@@ -77,7 +68,6 @@ impl ConfigPrfl {
             prfl_avatar_ext,
             prfl_avatar_max_width: avatar_max_width,
             prfl_avatar_max_height: avatar_max_height,
-            strm_logo_files_dir,
         }
     }
 
@@ -128,6 +118,5 @@ pub fn get_test_config() -> ConfigPrfl {
         prfl_avatar_ext: None,
         prfl_avatar_max_width: AVATAR_MAX_WIDTH.parse().unwrap(),
         prfl_avatar_max_height: AVATAR_MAX_HEIGHT.parse().unwrap(),
-        strm_logo_files_dir: "./tmp".into(),
     }
 }
