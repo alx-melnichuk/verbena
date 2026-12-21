@@ -33,7 +33,6 @@ use vrb_authent::{user_db::impls::UserDbApp, user_registr_db::impls::UserRegistr
 use vrb_authent::{user_db::tests::UserDbApp, user_registr_db::tests::UserRegistrDbApp};
 use vrb_common::{
     api_error::ApiError,
-    consts::ALIAS_LOGO_FILES_DIR,
     err,
     profile::{PROFILE_LOCALE_DEF, PROFILE_THEME_DARK, PROFILE_THEME_LIGHT_DEF},
     validators::{self, ValidationChecks, Validator, msg_validation},
@@ -170,6 +169,10 @@ fn convert_avatar_file(file_img_path: &str, config_prfl: config_prfl::ConfigPrfl
     } else {
         Ok(None)
     }
+}
+
+pub struct ProfileDelete {
+    pub action: Box<dyn Fn(&[String]) -> usize>,
 }
 
 // ** Section: get_profile_by_id **
@@ -957,11 +960,6 @@ pub async fn put_profile_new_password(
 
 // ** Section: delete_profile **
 
-#[derive(Debug, Clone)]
-pub struct ProfileDelete {
-    pub action: fn(&[String]) -> usize,
-}
-
 /// delete_profile
 ///
 /// Delete a user profile for the specified ID.
@@ -1058,15 +1056,8 @@ pub async fn delete_profile(
         if let Some(profile_delete) = profile_delete_opt
             && path_stream_log_files.len() > 0
         {
-            // Delete all specified logo files in the given list.
-            /* let path_stream_log_files2: Vec<String> = path_stream_log_files
-                .into_iter()
-                .map(|v| prefix_replace(&v, ALIAS_LOGO_FILES_DIR, &config_prfl.strm_logo_files_dir))
-                .collect();
-            */
             // Calling the "action" method of the "profile_delete" structure to perform additional actions.
             let _ = ((*profile_delete).action)(&path_stream_log_files);
-            // #let _ = remove_file_list(&path_stream_log_files2);
         }
         Some(user_profile_dto)
     } else {
@@ -1129,6 +1120,7 @@ pub async fn delete_profile_current(
     config_prfl: web::Data<config_prfl::ConfigPrfl>,
     user_db: web::Data<UserDbApp>,
     profile_db: web::Data<ProfileDbApp>,
+    request: actix_web::HttpRequest,
 ) -> actix_web::Result<HttpResponse, ApiError> {
     let timer = if log_enabled!(Info) { Some(tm::now()) } else { None };
 
@@ -1162,28 +1154,30 @@ pub async fn delete_profile_current(
         ApiError::create(507, err::MSG_DATABASE, &e) // 507
     })?;
 
-    let mut opt_user_profile_dto: Option<UserProfileDto> = None;
-
-    if let Some(user) = opt_user {
+    let opt_user_profile_dto = if let Some(user) = opt_user {
         let user_profile = UserProfile::from(user);
         let mut user_profile_dto = UserProfileDto::from(user_profile);
         if let Some(profile) = opt_profile {
             user_profile_dto.update_profile(profile);
         }
-        opt_user_profile_dto = Some(user_profile_dto);
 
         let config_prfl = config_prfl.get_ref().clone();
         // Delete the specified avatar file.
-        let path_avatar_file2 = prefix_replace(&path_avatar_file, ALIAS_AVATAR_FILES_DIR, &config_prfl.prfl_avatar_files_dir);
-        let _ = remove_file_list(&[path_avatar_file2]);
+        let path_avatar_file = prefix_replace(&path_avatar_file, ALIAS_AVATAR_FILES_DIR, &config_prfl.prfl_avatar_files_dir);
+        let _ = remove_file_list(&[path_avatar_file]);
 
-        // Delete all specified logo files in the given list.
-        let path_stream_log_files2: Vec<String> = path_stream_log_files
-            .into_iter()
-            .map(|v| prefix_replace(&v, ALIAS_LOGO_FILES_DIR, &config_prfl.strm_logo_files_dir))
-            .collect();
-        let _ = remove_file_list(&path_stream_log_files2);
-    }
+        // Get "ProfileDelete" to perform actions when deleting a profile.
+        let profile_delete_opt = request.app_data::<web::Data<ProfileDelete>>().map(|d| d.as_ref());
+        if let Some(profile_delete) = profile_delete_opt
+            && path_stream_log_files.len() > 0
+        {
+            // Calling the "action" method of the "profile_delete" structure to perform additional actions.
+            let _ = ((*profile_delete).action)(&path_stream_log_files);
+        }
+        Some(user_profile_dto)
+    } else {
+        None
+    };
 
     if let Some(timer) = timer {
         info!("delete_profile_current() time: {}", format!("{:.2?}", timer.elapsed()));
@@ -1205,6 +1199,8 @@ pub mod tests {
     use vrb_common::api_error::ApiError;
     use vrb_tools::{config_app, token_data::BEARER};
 
+    use crate::profile_controller::ProfileDelete;
+
     pub fn header_auth(token: &str) -> (http::header::HeaderName, http::header::HeaderValue) {
         let header_value = http::header::HeaderValue::from_str(&format!("{}{}", BEARER, token)).unwrap();
         (http::header::AUTHORIZATION, header_value)
@@ -1222,6 +1218,12 @@ pub mod tests {
             let app_err = app_err_vec.get(idx).unwrap();
             assert_eq!(app_err.status, status);
             assert_eq!(app_err.message, msg.to_string());
+        }
+    }
+
+    pub fn cfg_profile_delete(profile_delete: ProfileDelete) -> impl FnOnce(&mut ServiceConfig) {
+        move |config: &mut ServiceConfig| {
+            config.app_data(Data::new(profile_delete));
         }
     }
 }
