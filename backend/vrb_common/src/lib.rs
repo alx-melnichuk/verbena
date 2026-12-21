@@ -1,6 +1,5 @@
 pub mod api_error;
 pub mod crypto;
-pub mod crypto_aes;
 pub mod env_var;
 pub mod err;
 pub mod file_path;
