@@ -176,6 +176,18 @@ fn remove_file_list<P: AsRef<Path>>(file_items: &[P]) -> usize {
     }
     result
 }
+// Delete logo-files with replacement of alias in the file name.
+pub fn remove_logo_file_list(file_items: &[String], files_dir: &String) -> usize {
+    let mut result: usize = 0;
+    for alias_logo in file_items {
+        if alias_logo.len() == 0 {
+            continue;
+        }
+        let path_logo = prefix_replace(alias_logo, ALIAS_LOGO_FILES_DIR, files_dir);
+        result += remove_file_list(&[path_logo]);
+    }
+    result
+}
 
 // ** Section: Stream Get **
 
@@ -1308,9 +1320,8 @@ pub async fn put_stream_and_tags(
         // If the file path starts with alice, then the file corresponds to the entity type.
         // And only then can the file be deleted.
         if new_logo_file.is_some() && alias_old_logo_file.len() > 0 && alias_old_logo_file.starts_with(ALIAS_LOGO_FILES_DIR) {
-            // Return file path prefix instead of alias.
-            let path_old_logo_file = prefix_replace(&alias_old_logo_file, ALIAS_LOGO_FILES_DIR, &config_strm.strm_logo_files_dir);
-            let _ = remove_file_list(&[path_old_logo_file]);
+            // Delete logo-files with replacement of alias in the file name.
+            let _ = remove_logo_file_list(&[alias_old_logo_file], &config_strm.strm_logo_files_dir);
         }
         Some(StreamAndTagsDto::from(stream_and_tags))
     } else {
@@ -1547,9 +1558,8 @@ pub async fn delete_stream_and_tags(
         // If the file path starts with alice, then the file corresponds to the entity type.
         // And only then can the file be deleted.
         if alias_logo_file.len() > 0 && alias_logo_file.starts_with(ALIAS_LOGO_FILES_DIR) {
-            // Return file path prefix instead of alias.
-            let path_logo_file = prefix_replace(&alias_logo_file, ALIAS_LOGO_FILES_DIR, &config_strm.strm_logo_files_dir);
-            let _ = remove_file_list(&[path_logo_file]);
+            // Delete logo-files with replacement of alias in the file name.
+            let _ = remove_logo_file_list(&[alias_logo_file], &config_strm.strm_logo_files_dir);
         }
         Some(StreamAndTagsDto::from(stream_and_tags))
     } else {
