@@ -1,7 +1,16 @@
 use std::{env, io, path::PathBuf};
 
 use mime::{self, IMAGE, IMAGE_BMP, IMAGE_GIF, IMAGE_JPEG, IMAGE_PNG};
-use vrb_common::consts;
+
+pub const PRFL_AVATAR_FILES_DIR: &str = "PRFL_AVATAR_FILES_DIR";
+pub const PRFL_AVATAR_MAX_SIZE: &str = "PRFL_AVATAR_MAX_SIZE";
+pub const PRFL_AVATAR_VALID_TYPES: &str = "PRFL_AVATAR_VALID_TYPES";
+pub const PRFL_AVATAR_EXT: &str = "PRFL_AVATAR_EXT";
+pub const PRFL_AVATAR_MAX_WIDTH: &str = "PRFL_AVATAR_MAX_WIDTH";
+pub const PRFL_AVATAR_MAX_HEIGHT: &str = "PRFL_AVATAR_MAX_HEIGHT";
+
+pub const LOGO_FILES_DIR: &str = "./imgs/logo";
+pub const STRM_LOGO_FILES_DIR: &str = "STRM_LOGO_FILES_DIR";
 
 pub const ALIAS_AVATAR_FILES_DIR: &str = "/avatar";
 pub const AVATAR_FILES_DIR: &str = "./imgs/avatar";
@@ -33,31 +42,31 @@ pub struct ConfigPrfl {
 
 impl ConfigPrfl {
     pub fn init_by_env() -> Self {
-        let avatar_files_dir = env::var(consts::PRFL_AVATAR_FILES_DIR).unwrap_or(consts::AVATAR_FILES_DIR.into());
+        let avatar_files_dir = env::var(PRFL_AVATAR_FILES_DIR).unwrap_or(AVATAR_FILES_DIR.into());
         let path_dir: PathBuf = PathBuf::from(avatar_files_dir).iter().collect();
         let prfl_avatar_files_dir = path_dir.to_str().unwrap().into();
 
         let max_size = AVATAR_MAX_SIZE.into();
-        let avatar_max_size = env::var(consts::PRFL_AVATAR_MAX_SIZE).unwrap_or(max_size).trim().parse().unwrap();
+        let avatar_max_size = env::var(PRFL_AVATAR_MAX_SIZE).unwrap_or(max_size).trim().parse().unwrap();
 
         #[rustfmt::skip]
-        let valid_types = env::var(consts::PRFL_AVATAR_VALID_TYPES).unwrap_or(AVATAR_VALID_TYPES.into())
+        let valid_types = env::var(PRFL_AVATAR_VALID_TYPES).unwrap_or(AVATAR_VALID_TYPES.into())
             .to_lowercase();
         let avatar_valid_types: Vec<String> = Self::get_avatar_valid_types_by_str(&valid_types).unwrap();
 
-        let avatar_ext = env::var(consts::PRFL_AVATAR_EXT).unwrap_or("".into());
+        let avatar_ext = env::var(PRFL_AVATAR_EXT).unwrap_or("".into());
         #[rustfmt::skip]
         let prfl_avatar_ext = if Self::avatar_ext_validate(&avatar_ext) { Some(avatar_ext) } else { None };
 
         let max_width = AVATAR_MAX_WIDTH.into();
         #[rustfmt::skip]
-        let avatar_max_width: u32 = env::var(consts::PRFL_AVATAR_MAX_WIDTH).unwrap_or(max_width).trim().parse().unwrap();
+        let avatar_max_width: u32 = env::var(PRFL_AVATAR_MAX_WIDTH).unwrap_or(max_width).trim().parse().unwrap();
 
         let max_height = AVATAR_MAX_HEIGHT.into();
         #[rustfmt::skip]
-        let avatar_max_height: u32 = env::var(consts::PRFL_AVATAR_MAX_HEIGHT).unwrap_or(max_height).trim().parse().unwrap();
+        let avatar_max_height: u32 = env::var(PRFL_AVATAR_MAX_HEIGHT).unwrap_or(max_height).trim().parse().unwrap();
 
-        let logo_files_dir = env::var(consts::STRM_LOGO_FILES_DIR).unwrap_or(consts::LOGO_FILES_DIR.to_string());
+        let logo_files_dir = env::var(STRM_LOGO_FILES_DIR).unwrap_or(LOGO_FILES_DIR.to_string());
         let path_dir: PathBuf = PathBuf::from(logo_files_dir).iter().collect();
         let strm_logo_files_dir = path_dir.to_str().unwrap().to_string();
 
