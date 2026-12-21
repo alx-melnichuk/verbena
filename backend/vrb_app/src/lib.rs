@@ -18,8 +18,8 @@ use utoipa_swagger_ui::SwaggerUi;
 use vrb_authent;
 use vrb_chats;
 use vrb_db::db;
-use vrb_profiles;
-use vrb_streams;
+use vrb_profiles::{self, profile_controller};
+use vrb_streams::{self, config_strm, stream_controller};
 #[cfg(not(feature = "mockdata"))]
 use vrb_tools::send_email::mailer::impls::MailerApp;
 #[cfg(feature = "mockdata")]
@@ -87,12 +87,23 @@ pub async fn server_run(pg_pool_opt: Option<PgPool>) -> std::io::Result<()> {
         // Adding data for the controller of "vrb_profiles" library.
         //   Addendum: ConfigPrfl, ProfileDb.
         //   Use: UserDb, UserRegistrDb.
-        // app = app.configure(vrb_profiles::configure_data_and_server(&db_pool));
         app = app.configure(|config| vrb_profiles::configure_data_and_server(config, &db_pool));
 
         // Adding data for the controller of "vrb_streams" library.
         //   Addendum: ConfigStrm, StreamDb.
         app = app.configure(|config| vrb_streams::configure_data_and_server(config, &db_pool));
+
+        let config_strm = config_strm::ConfigStrm::init_by_env();
+        // Create the file deletion function by the specified path of the alias file.
+        let profile_delete_fn = Box::new(move |file_items: &[String]| {
+            let mut result: usize = 0;
+            for alias_logo in file_items { // Delete logo-files with replacement of alias in the file name.
+                result += stream_controller::remove_logo_file_list(&[alias_logo.clone()], &config_strm.strm_logo_files_dir);
+            }
+            result
+        });
+        let profile_delete = profile_controller::ProfileDelete { action: profile_delete_fn };
+        app = app.app_data(Data::new(profile_delete));
 
         // Adding data for the controller of "vrb_chats" library.
         //   Addendum: ConfigJwt, ChatMessageDb.
