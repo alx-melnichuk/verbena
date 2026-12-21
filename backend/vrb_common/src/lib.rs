@@ -1,5 +1,4 @@
 pub mod api_error;
-pub mod consts;
 pub mod crypto;
 pub mod crypto_aes;
 pub mod env_var;
