@@ -788,12 +788,11 @@ mod tests {
     async fn test_put_stream_and_tags_c_with_old1_new1() {
         let config_strm = config_strm::get_test_config();
         let strm_logo_files_dir = config_strm.strm_logo_files_dir.clone();
-
-        let name0_file = "test_put_stream_c_with_old1_new1.png";
-        let path_name0_file = format!("{}/{}", &strm_logo_files_dir, name0_file);
+        let name_file = "test_put_stream_c_with_old1_new1.png";
+        let path_name_file = format!("{}/{}", &strm_logo_files_dir, name_file);
         let buf_png: &[u8] = png_files::get_buf_png(1);
-        png_files::save_buf_png(&path_name0_file, buf_png).unwrap();
-        let path_name0_alias = format!("{}/{}", ALIAS_LOGO_FILES_DIR, name0_file);
+        png_files::save_buf_png(&path_name_file, buf_png).unwrap();
+        let path_name_alias = format!("{}/{}", ALIAS_LOGO_FILES_DIR, name_file);
         #[rustfmt::skip]
         let (body, headers) = create_form_data_payload_and_headers_from_fields([
             TestFormField::new("logofile", buf_png).filename("file_old1_new1").content_type(mime::IMAGE_PNG),
@@ -804,7 +803,7 @@ mod tests {
         let user1_id = data_u.0.get(0).unwrap().id;
         let mut streams = StreamDbTest::streams(&[USER1]);
         let stream = streams.get_mut(0).unwrap();
-        stream.logo = Some(path_name0_alias);
+        stream.logo = Some(path_name_alias);
         let stream_id = stream.id;
         #[rustfmt::skip]
         let app = test::init_service(
@@ -821,8 +820,8 @@ mod tests {
             .set_payload(body).to_request();
 
         let resp: dev::ServiceResponse = test::call_service(&app, req).await;
-        let is_exists_img_old = path::Path::new(&path_name0_file).exists();
-        let _ = fs::remove_file(&path_name0_file);
+        let is_exists_img_old = path::Path::new(&path_name_file).exists();
+        let _ = fs::remove_file(&path_name_file);
         assert_eq!(resp.status(), StatusCode::OK); // 200
         assert!(!is_exists_img_old);
         let now = Utc::now();
@@ -855,12 +854,10 @@ mod tests {
     async fn test_put_stream_and_tags_d_with_old1_new0() {
         let config_strm = config_strm::get_test_config();
         let strm_logo_files_dir = config_strm.strm_logo_files_dir.clone();
-
-        let name0_file = "test_put_stream_d_with_old1_new0.png";
-        let path_name0_file = format!("{}/{}", &strm_logo_files_dir, name0_file);
-        png_files::save_buf_png(&path_name0_file, png_files::get_buf_png(1)).unwrap();
-        let path_name0_alias = format!("{}/{}", ALIAS_LOGO_FILES_DIR, name0_file);
-
+        let name_file = "test_put_stream_d_with_old1_new0.png";
+        let path_name_file = format!("{}/{}", &strm_logo_files_dir, name_file);
+        png_files::save_buf_png(&path_name_file, png_files::get_buf_png(1)).unwrap();
+        let path_name_alias = format!("{}/{}", ALIAS_LOGO_FILES_DIR, name_file);
         let title = StreamMock::title_enough();
         #[rustfmt::skip]
         let (body, headers) = create_form_data_payload_and_headers_from_fields([
@@ -871,7 +868,7 @@ mod tests {
         let data_u = UserDbTest::users(&[USER]);
         let mut streams = StreamDbTest::streams(&[USER1]);
         let stream = streams.get_mut(0).unwrap();
-        stream.logo = Some(path_name0_alias.clone());
+        stream.logo = Some(path_name_alias.clone());
         let stream_id = stream.id;
         #[rustfmt::skip]
         let app = test::init_service(
@@ -888,8 +885,8 @@ mod tests {
             .set_payload(body).to_request();
 
         let resp: dev::ServiceResponse = test::call_service(&app, req).await;
-        let is_exists_img_old = path::Path::new(&path_name0_file).exists();
-        let _ = fs::remove_file(path_name0_file.clone());
+        let is_exists_img_old = path::Path::new(&path_name_file).exists();
+        let _ = fs::remove_file(path_name_file.clone());
         assert_eq!(resp.status(), StatusCode::OK); // 200
         assert!(is_exists_img_old);
         #[rustfmt::skip]
@@ -899,18 +896,16 @@ mod tests {
         let stream_dto_res_img = stream_dto_res.logo.unwrap_or("".to_string());
         assert!(stream_dto_res_img.len() > 0);
         assert!(stream_dto_res_img.starts_with(ALIAS_LOGO_FILES_DIR));
-        assert_eq!(&path_name0_alias, &stream_dto_res_img);
+        assert_eq!(&path_name_alias, &stream_dto_res_img);
     }
     #[actix_web::test]
     async fn test_put_stream_and_tags_e_with_old1_new_size0() {
         let config_strm = config_strm::get_test_config();
         let strm_logo_files_dir = config_strm.strm_logo_files_dir.clone();
-
-        let name0_file = "test_put_stream_e_with_old1_new1_size0.png";
-        let path_name0_file = format!("{}/{}", &strm_logo_files_dir, name0_file);
-        png_files::save_buf_png(&path_name0_file, png_files::get_buf_png(1)).unwrap();
-        let path_name0_alias = format!("{}/{}", ALIAS_LOGO_FILES_DIR, name0_file);
-
+        let name_file = "test_put_stream_e_with_old1_new1_size0.png";
+        let path_name_file = format!("{}/{}", &strm_logo_files_dir, name_file);
+        png_files::save_buf_png(&path_name_file, png_files::get_buf_png(1)).unwrap();
+        let path_name_alias = format!("{}/{}", ALIAS_LOGO_FILES_DIR, name_file);
         let buf_png: &[u8] = &[];
         #[rustfmt::skip]
         let (body, headers) = create_form_data_payload_and_headers_from_fields([
@@ -921,7 +916,7 @@ mod tests {
         let data_u = UserDbTest::users(&[USER]);
         let mut streams = StreamDbTest::streams(&[USER1]);
         let stream = streams.get_mut(0).unwrap();
-        stream.logo = Some(path_name0_alias);
+        stream.logo = Some(path_name_alias);
         let stream_id = stream.id;
         #[rustfmt::skip]
         let app = test::init_service(
@@ -938,8 +933,8 @@ mod tests {
             .set_payload(body).to_request();
 
         let resp: dev::ServiceResponse = test::call_service(&app, req).await;
-        let is_exists_img_old = path::Path::new(&path_name0_file).exists();
-        let _ = fs::remove_file(&path_name0_file);
+        let is_exists_img_old = path::Path::new(&path_name_file).exists();
+        let _ = fs::remove_file(&path_name_file);
         assert_eq!(resp.status(), StatusCode::OK); // 200
         assert!(!is_exists_img_old);
         #[rustfmt::skip]
