@@ -171,14 +171,14 @@ pub mod tests {
     use chrono::Utc;
     use vrb_authent::{
         config_jwt,
-        user_db::tests::USER1_ID,
         user_models::{Profile, Session, User},
     };
-    use vrb_common::consts;
 
-    use crate::config_prfl;
+    use crate::config_prfl::ConfigPrfl;
     use crate::profile_db::ProfileDb;
     use crate::profile_models::{ModifyUserProfile, UserProfile};
+
+    pub const ALIAS_LOGO_FILES_DIR1: &str = "/logo1";
 
     #[derive(Debug, Clone)]
     pub struct ProfileDbApp {
@@ -202,11 +202,6 @@ pub mod tests {
                 user_profile_vec: user_profiles.to_vec(),
                 session_vec: Vec::new(),
             }
-        }
-        #[rustfmt::skip]
-        pub fn stream_logo_alias(user_id: i32) -> Option<String> {
-            let idx = user_id - USER1_ID;
-            if -1 < idx && idx < 4 { Some(format!("{}/file_logo_{}.png", consts::ALIAS_LOGO_FILES_DIR, idx)) } else { None }
         }
     }
 
@@ -269,12 +264,7 @@ pub mod tests {
 
         /// Filter for the list of stream logos by user ID.
         async fn filter_stream_logos(&self, user_id: i32) -> Result<Vec<String>, String> {
-            let mut result: Vec<String> = vec![];
-            let opt_stream_logo = Self::stream_logo_alias(user_id);
-            if opt_stream_logo.is_some() {
-                result.push(opt_stream_logo.unwrap().clone());
-            }
-            Ok(result)
+            Ok(vec![ProfileDbTest::stream_logo_file(user_id)])
         }
     }
 
@@ -290,7 +280,7 @@ pub mod tests {
                 config.app_data(Data::new(config_jwt));
             }
         }
-        pub fn cfg_config_prfl(config_prfl: config_prfl::ConfigPrfl) -> impl FnOnce(&mut ServiceConfig) {
+        pub fn cfg_config_prfl(config_prfl: ConfigPrfl) -> impl FnOnce(&mut ServiceConfig) {
             move |config: &mut ServiceConfig| {
                 config.app_data(Data::new(config_prfl));
             }
@@ -298,9 +288,11 @@ pub mod tests {
         pub fn cfg_profile_db(data_p: Vec<UserProfile>) -> impl FnOnce(&mut ServiceConfig) {
             move |config: &mut ServiceConfig| {
                 let user_profile_db = ProfileDbApp::create(&data_p);
-
                 config.app_data(Data::new(user_profile_db));
             }
+        }
+        pub fn stream_logo_file(user_id: i32) -> String {
+            format!("{}/file_logo_{}.png", ALIAS_LOGO_FILES_DIR1, user_id)
         }
     }
 }
